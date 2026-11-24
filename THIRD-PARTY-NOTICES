@@ -4,7 +4,7 @@ Dexmond MIE is licensed under the Apache License 2.0 (see LICENSE).
 
 Checked on 2026-11-23 at commit cb6a97d: this branch contains no code, data or rule set copied
 from another project. The Python files in dexmond_mie/ and main.py, the detection rules in
-rules/ and data/reputation.json are Dexmond Technologies' own work.
+rules/ and data/reputation.json are Dexmond Technologies Ltd's own work.
 
 The Python packages named in requirements.txt are not contained in this repository; they are
 installed from their own sources and carry their own licences, which a package that ships them
