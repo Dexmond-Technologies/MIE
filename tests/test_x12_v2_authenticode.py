@@ -8,7 +8,7 @@ Two groups:
   pinned root store. They need:
     MIE_SYSINTERNALS_DIR  folder with >= 10 Sysinternals .exe files
     MIE_TEST_TRUST_STORE  the reviewed authenticode_roots.pem
-  and are skipped otherwise (run them on tiny).
+  and are skipped otherwise (run them on the reference machine).
 '''
 import glob
 import hashlib
@@ -194,7 +194,7 @@ def test_shipped_store_matches_pin():
     assert signature.load_pinned_store()          # loads with the shipped pin
 
 
-# ------------------------------------------------ real binaries (tiny / Windows VM)
+# ------------------------------------------------ real binaries (reference machine / Windows VM)
 
 def _real_env():
     pytest.importorskip('signify')
@@ -380,7 +380,7 @@ def test_windows_path_runs_precheck_appended_data_is_invalid(tmp_path, monkeypat
         'status'] == 'unsigned'
 
 
-# ------------------------------------------------ T-TS (SENTINEL must-test)
+# ------------------------------------------------ T-TS (security review must-test)
 
 def _chains_to(cert_asn1, pool_asn1, root_asn1, when, eku):
     '''Independent of signature.py: does cert chain to this one root?'''

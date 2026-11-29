@@ -1,4 +1,4 @@
-# signify lock for MIE X12 (SENTINEL 2026-11-14). Target: CPython 3.13, x86_64 Linux (tiny). Install with: pip install --require-hashes -r requirements-signify.lock
+# signify lock for MIE X12 (security review 2026-11-14). Target: CPython 3.13, x86_64 Linux (the reference machine). Install with: pip install --require-hashes -r requirements-signify.lock
 asn1crypto==1.5.1 --hash=sha256:db4e40728b728508912cbb3d44f19ce188f218e9eba635821bb4b68564f8fd67
 certvalidator==0.11.1 --hash=sha256:77520b269f516d4fb0902998d5bd0eb3727fe153b659aa1cb828dcf12ea6b8de
 mscerts==2026.10.27 --hash=sha256:7152052d6b23bbfe23bf26844dc9c2da00299dfb1f48c62889743b6396bcfaab

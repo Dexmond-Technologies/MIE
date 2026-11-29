@@ -50,7 +50,7 @@ and can move a flagged file into a quarantine folder.
 - No automatic updates of the program or the rules; a new version is a new
   download.
 - Normal files can be flagged (false alarms). The false-alarm rate of this
-  version has not yet been re-measured; see `RELEASE_GAPS.md`.
+  version has not yet been re-measured.
 
 ## Requirements
 
@@ -107,8 +107,7 @@ This produces a one-folder build at `dist\DexmondMIE\`. Run
 - **Code-sign** `DexmondMIE.exe` with an Authenticode certificate — an unsigned
   security tool is often flagged by SmartScreen and other scanners.
 - The GitHub workflow `tests` (job `windows-build`) builds an UNSIGNED TEST
-  build with its SHA-256; a sale build needs the production licence key
-  (`python scripts/check_release_key.py` must pass).
+  build with its SHA-256.
 - Add an application **icon** (`assets/dexmond.ico`, referenced in the `.spec`).
 - Test the packaged build on a clean Windows VM (the window, tray, folder
   monitoring and quarantine paths have not yet been exercised on Windows).

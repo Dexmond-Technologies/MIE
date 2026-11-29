@@ -1,4 +1,4 @@
-# X12 v2: provisioning and review (SENTINEL, 2026-11-14)
+# X12 v2: provisioning and review (security review, 2026-11-14)
 
 ## (1) Pinned root store: `authenticode_roots.pem` → commit it as `trust/authenticode_roots.pem`
 Set in signature.py: `PINNED_ROOTS_SHA256 = "59934744aa41b1432da5196f37e97bac269df7be62bb02d65b74d08d80b6d2c4"`
@@ -18,10 +18,10 @@ Set in signature.py: `PINNED_ROOTS_SHA256 = "59934744aa41b1432da5196f37e97bac269
   - the third-party Thawte and VeriSign timestamping roots: 1–2 old files, whose timestamps then don't count.
 
 ## (2) Lock: `requirements-signify.lock` (pip `--require-hashes`)
-- For CPython 3.13, x86_64 Linux, which is what I assume for tiny. Check: `python3 -V; uname -m`.
+- For CPython 3.13, x86_64 Linux, which is what I assume for the reference machine. Check: `python3 -V; uname -m`.
 - Packages: signify 0.9.3, asn1crypto 1.5.1, certvalidator 0.11.1, oscrypto 1.3.0, mscerts 2026.10.27, typing-extensions 4.16.0. All are pure-Python wheels, downloaded from PyPI and hashed.
 - **mscerts is signify's bundled Microsoft trust store.** It gets installed as a dependency, and it **must not be used**. The throwaway-root test (skipped today) has to prove that verification uses only our store.
-- **Known risk:** oscrypto 1.3.0 has a libcrypto-version detection bug with some OpenSSL 3.x version strings, and its fix is only in oscrypto's git, not on PyPI. If it triggers on tiny, every check returns `unavailable`: it fails closed, so no cap. Then the choice is to pin oscrypto to a reviewed git commit, or to replace certvalidator. Report what the tiny run shows.
+- **Known risk:** oscrypto 1.3.0 has a libcrypto-version detection bug with some OpenSSL 3.x version strings, and its fix is only in oscrypto's git, not on PyPI. If it triggers on the reference machine, every check returns `unavailable`: it fails closed, so no cap. Then the choice is to pin oscrypto to a reviewed git commit, or to replace certvalidator. Report what the tiny run shows.
 
 ## (3) Code review of signature.py at 5e4b052 (4a8f6ab not received; send the bundle)
 **PASS UNDER REVIEW. Must-tests are owed.**
@@ -32,4 +32,4 @@ Set in signature.py: `PINNED_ROOTS_SHA256 = "59934744aa41b1432da5196f37e97bac269
 - Timeout: the thread keeps running after 2 s (flagged). It's acceptable for a scanner, because the result is already "unavailable". Bound it later with a process pool if it shows up in time per file.
 - Page hashes aren't checked separately (flagged). The image digest covers the same bytes; acceptable.
 
-**Order:** commit the store + sha + lock → run the skipped real-binary tests on tiny, including the throwaway-root test and T-TS → send me the output → then the single final candidate run on v1 + B'.
+**Order:** commit the store + sha + lock → run the skipped real-binary tests on the reference machine, including the throwaway-root test and T-TS → send me the output → then the single final candidate run on v1 + B'.
