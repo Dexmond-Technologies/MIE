@@ -201,7 +201,7 @@ def _real_env():
     folder = os.environ.get('MIE_SYSINTERNALS_DIR')
     store = os.environ.get('MIE_TEST_TRUST_STORE')
     if not folder or not store:
-        pytest.skip('set MIE_SYSINTERNALS_DIR and MIE_TEST_TRUST_STORE (run on the Windows-capable test machine)')
+        pytest.skip('set MIE_SYSINTERNALS_DIR and MIE_TEST_TRUST_STORE (run on the reference machine)')
     files = sorted(glob.glob(os.path.join(folder, '*.exe')))[:10]
     if len(files) < 10:
         pytest.skip('need 10 Sysinternals .exe files')
