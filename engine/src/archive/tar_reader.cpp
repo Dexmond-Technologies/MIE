@@ -49,16 +49,18 @@ void strip_slashes(std::string& name) {
 // around, a sign, for base 8 an optional "0o", digits with single underscores between them.
 // Python reads the text as a C string, up to its first NUL: a valid number there with more
 // than 4300 digits (base 10) is the digit-limit error, whatever follows; otherwise a NUL makes
-// the text invalid. White space: for a str (is_bytes false) also 0x1c-0x1f, which
-// _PyUnicode_TransformDecimalAndSpaceToASCII turns into spaces; for bytes only Py_ISSPACE.
+// the text invalid. White space is Py_ISSPACE only (space, \t \n \v \f \r), for bytes and
+// for a str alike (_PyUnicode_TransformDecimalAndSpaceToASCII copies characters below 127
+// unchanged); `stripped` adds 0x1c-0x1f at both ends, for tarfile.nti, which calls
+// str.strip() before int().
 // Values beyond 2^100 are held at 2^100. Digits and white space outside ASCII, which Python
 // also accepts in a str, are refused here (ARCHIVE_SPEC.md Q-24).
 enum class IntResult { Ok, Invalid, TooManyDigits };
 constexpr std::size_t kMaxStrDigits = 4300;  // sys.int_info.default_max_str_digits
 
-IntResult parse_python_int(std::string_view whole, int base, bool is_bytes, Num& out, std::size_t& digits) {
-    const auto space = [is_bytes](char c) {
-        return c == ' ' || (c >= '\t' && c <= '\r') || (!is_bytes && c >= '\x1c' && c <= '\x1f');
+IntResult parse_python_int(std::string_view whole, int base, bool stripped, Num& out, std::size_t& digits) {
+    const auto space = [stripped](char c) {
+        return c == ' ' || (c >= '\t' && c <= '\r') || (stripped && c >= '\x1c' && c <= '\x1f');
     };
     std::string_view text = whole.substr(0, whole.find('\0'));  // what PyLong_FromString reads
     const bool nul = text.size() != whole.size();
@@ -97,9 +99,9 @@ IntResult parse_python_int(std::string_view whole, int base, bool is_bytes, Num&
     return IntResult::Ok;
 }
 
-bool parse_int(std::string_view text, int base, Num& out, bool is_bytes = false) {  // false = ValueError
+bool parse_int(std::string_view text, int base, Num& out, bool stripped = false) {  // false = ValueError
     std::size_t digits = 0;
-    return parse_python_int(text, base, is_bytes, out, digits) == IntResult::Ok;
+    return parse_python_int(text, base, stripped, out, digits) == IntResult::Ok;
 }
 
 // tarfile.nti (175-195): a number field. Base 256 when the first byte is 0o200 or 0o377,
@@ -120,7 +122,7 @@ Num nti(Bytes field) {
         return Num(0);
     }
     Num value;
-    if (!parse_int(text, 8, value)) invalid();
+    if (!parse_int(text, 8, value, true)) invalid();  // int(s.strip() or "0", 8)
     return value;
 }
 
@@ -238,7 +240,7 @@ std::u32string python_repr(const std::u32string& text, bool is_bytes) {
 [[noreturn]] void bad_int(std::string_view text, bool is_bytes) {
     Num ignored;
     std::size_t digits = 0;
-    if (parse_python_int(text, 10, is_bytes, ignored, digits) == IntResult::TooManyDigits) {
+    if (parse_python_int(text, 10, false, ignored, digits) == IntResult::TooManyDigits) {
         throw PyError{"ValueError", "Exceeds the limit (" + std::to_string(kMaxStrDigits) +
                                         " digits) for integer string conversion: value has " + std::to_string(digits) +
                                         " digits; use sys.set_int_max_str_digits() to increase the limit"};
@@ -549,7 +551,7 @@ void Tar::sparse_10(Info& next) {
         const std::string text(buf.begin(), end);
         buf.erase(buf.begin(), end + 1);
         Num number;
-        if (!parse_int(text, 10, number, true)) bad_int(text, true);  // int(bytes)
+        if (!parse_int(text, 10, number)) bad_int(text, true);  // int(bytes)
         return number;
     };
     const Num fields = line(false);

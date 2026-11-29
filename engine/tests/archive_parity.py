@@ -694,21 +694,27 @@ def fixed_cases():
     # bytes that are not UTF-8 shown as \udcXX, the repr cut at 200 characters). A str from a
     # pax value (GNU.sparse.map, GNU.sparse.size) and bytes (the GNU sparse 1.0 map).
     texts = {
-        'not_utf8': b'1,3\x80\x00', 'c1_control': '1,3\u0085'.encode(), 'no_break_space': '1,3 '.encode(),
-        'printable_latin': '1,é9'.encode(), 'line_separator': '1, '.encode(),
-        'tag_character': '1,\U000e0001'.encode(), 'emoji': '1,\U0001f600'.encode(), 'unassigned': '1,͸'.encode(),
+        # (not U+0085, U+00A0 or other white space beyond ASCII: Python's int() takes those, the engine
+        # refuses them, known difference KD-4)
+        'not_utf8': b'1,3\x80\x00', 'c1_control': '1,3\u0080'.encode(), 'soft_hyphen': '1,3\u00ad'.encode(),
+        'printable_latin': '1,\u00e99'.encode(), 'line_separator': '1,\u2028'.encode(),
+        'tag_character': '1,\U000e0001'.encode(), 'emoji': '1,\U0001f600'.encode(), 'unassigned': '1,\u0378'.encode(),
         'single_quote': b"1,a'b", 'both_quotes': b'1,a\'b"c', 'backslash': b'1,a\\b\tc',
         'long_text': b'1,' + b'x' * 300, 'long_escapes': b'1,' + b'\x80' * 100, 'long_mixed': b'1,' + b'\xc3\xa9\x01' * 90,
         'digit_limit': b'1,' + b'7' * 4301, 'digit_limit_then_nul': b'1,' + b'7' * 4301 + b'\x00x',
         'at_digit_limit_then_nul': b'1,' + b'7' * 4300 + b'\x00x', 'digits_then_nul': b'1,12\x00',
         'str_space_1c': b'1,\x1c5,7,\x1f8', 'empty_item': b'1,,2', 'underscores': b'1,1__2',
     }
+    # Each twice: the pax header first (tarfile.open raises, and the reason carries the whole text:
+    # "archive could not be read (ValueError: ...)"), and behind a first member (the reason gives
+    # the error type only, and the member before it must be extracted).
+    def both(label, body):
+        yield f'tar_int_text_{label}', body + member('a.txt') + END, 'fixed'
+        yield f'tar_int_type_{label}', member('first.txt') + body + member('a.txt') + END, 'fixed'
     for label, value in texts.items():
-        yield f'tar_int_text_map_{label}', (member('first.txt') + pax([('GNU.sparse.map', value)]) + member('a.txt') + END), 'fixed'
-    yield 'tar_int_text_size_digit_limit', (member('first.txt') + pax([('GNU.sparse.size', b'9' * 5000)]) +
-                                            member('a.txt') + END), 'fixed'
-    yield 'tar_int_text_size_not_utf8', (member('first.txt') + pax([('GNU.sparse.size', b'5\xff\xfe')]) +
-                                         member('a.txt') + END), 'fixed'
+        yield from both(f'map_{label}', pax([('GNU.sparse.map', value)]))
+    yield from both('size_digit_limit', pax([('GNU.sparse.size', b'9' * 5000)]))
+    yield from both('size_not_utf8', pax([('GNU.sparse.size', b'5\xff\xfe')]))
     sparse_10 = pax([('GNU.sparse.major', '1'), ('GNU.sparse.minor', '0'), ('GNU.sparse.name', 'sparse10.bin'),
                      ('GNU.sparse.realsize', str(len(TEXT)))])
     lines = {
@@ -716,8 +722,9 @@ def fixed_cases():
         'second_space_1f': b'1\n\x1f0\n5\n', 'second_quote': b"1\n0'\n5\n", 'second_long': b'1\n' + b'\xc3\xa9' * 400 + b'\n5\n',
     }
     for label, text in lines.items():
-        yield f'tar_int_text_sparse_1_0_{label}', (member('first.txt') + sparse_10 + tar_header('x', 512 + len(TEXT)) +
-                                                   blocks(text) + blocks(TEXT) + END), 'fixed'
+        body = sparse_10 + tar_header('x', 512 + len(TEXT)) + blocks(text) + blocks(TEXT)
+        yield f'tar_int_text_sparse_1_0_{label}', body + END, 'fixed'
+        yield f'tar_int_type_sparse_1_0_{label}', member('first.txt') + body + END, 'fixed'
 
 
 # ---- the two sides ------------------------------------------------------------------------------

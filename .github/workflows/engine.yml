@@ -132,7 +132,7 @@ jobs:
       # A nightly's archive_parity seed re-run here on Python 3.12.16 (manual runs only), to tell a
       # difference of the readers from a difference of node4's Python.
       - name: archive_parity with a given seed (manual run)
-        if: ${{ runner.os == 'Linux' && inputs.archive_seed != '' }}
+        if: ${{ always() && runner.os == 'Linux' && inputs.archive_seed != '' }}
         shell: bash
         env:
           MIE_ARCHIVE_SEED: ${{ inputs.archive_seed }}
