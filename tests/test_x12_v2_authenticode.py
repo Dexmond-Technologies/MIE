@@ -201,7 +201,7 @@ def _real_env():
     folder = os.environ.get('MIE_SYSINTERNALS_DIR')
     store = os.environ.get('MIE_TEST_TRUST_STORE')
     if not folder or not store:
-        pytest.skip('set MIE_SYSINTERNALS_DIR and MIE_TEST_TRUST_STORE (run on tiny)')
+        pytest.skip('set MIE_SYSINTERNALS_DIR and MIE_TEST_TRUST_STORE (run on the Windows-capable test machine)')
     files = sorted(glob.glob(os.path.join(folder, '*.exe')))[:10]
     if len(files) < 10:
         pytest.skip('need 10 Sysinternals .exe files')
@@ -234,7 +234,7 @@ def test_positive_cap_allowed_when_intermediates_pinned():
     files, store, sha = _real_env()
     policy = signature.load_policy()
     if not any(e['spki_sha256'] for e in policy['issuing_intermediates']):
-        pytest.skip('issuing-intermediate SPKIs NOT PINNED yet (SENTINEL review)')
+        pytest.skip('issuing-intermediate SPKIs NOT PINNED yet (security review)')
     allowed = [_verify(p, store, sha)['publisher_allowed'] for p in files]
     assert all(allowed), allowed
 
