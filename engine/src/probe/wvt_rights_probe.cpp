@@ -18,7 +18,8 @@
 //       this process and in the AppContainer child. No network anywhere.
 //   mie-wvt-rights-probe disallow add|remove FILE
 //       R-REV (d): puts FILE's own signer certificate into, or takes it out of, the CurrentUser
-//       Disallowed store; prints the store's count before and after. Test runners only.
+//       Disallowed store; prints the store's count before and after. Refused unless
+//       GITHUB_ACTIONS=true (CI runners only, reviewer B-4478).
 //   mie-wvt-rights-probe child MODE
 //       the child: takes the handed-over file and asks WinVerifyTrust twice (with the path read
 //       back from the handle, and with an empty path), and prints what it runs as.
@@ -586,6 +587,16 @@ int disallow(const std::string& action, const std::filesystem::path& subject) {
     json line;
     line["record"] = "disallow";
     line["action"] = action;
+    // Only on a CI runner (reviewer B-4478): a crash between add and remove on a person's own computer
+    // would leave a real publisher's certificate distrusted there.
+    wchar_t ci[8] = L"";
+    const DWORD ci_length = ::GetEnvironmentVariableW(L"GITHUB_ACTIONS", ci, 8);
+    if (ci_length != 4 || std::wstring(ci, ci_length) != L"true") {
+        line["error"] = "refused: not a CI runner (GITHUB_ACTIONS is not \"true\")";
+        line["not_run"] = true;
+        print(line);
+        return 1;
+    }
     PCCERT_CONTEXT leaf = signer_leaf(subject, line);
     if (leaf == nullptr) {
         print(line);

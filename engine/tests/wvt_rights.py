@@ -193,6 +193,11 @@ def revocation_measurements(probe, subject):
     here, container = control_statuses(probe_records(probe, ['revocation', subject]), 'wholechain_empty_path')
     print(f'R-REV (a) whole-chain revocation, cached data only, empty path: in this process {here}; '
           f'in the AppContainer {container}')
+    # (d) changes the caller's own certificate store: CI runners only (reviewer B-4478); the probe
+    # refuses it elsewhere too.
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        print('R-REV (d) NOT RUN: not a CI runner')
+        return True
     added = probe_records(probe, ['disallow', 'add', subject])
     add = next((r for r in added if r.get('record') == 'disallow'), {})
     print(f"R-REV (d) setup: leaf sha1 {add.get('leaf_sha1_thumbprint')} into CurrentUser\\Disallowed: added "
