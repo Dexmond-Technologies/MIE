@@ -35,8 +35,10 @@ does not hide them.
 Behind the variants come fixed cases for KD-1 (ARCHIVE_SPEC.md section 9, liblzma memory limit
 256 MiB): a zip lzma member whose dictionary is exactly the limit (must give what the reference
 gives), and "KD-1 check" cases over it, each of which must differ from the reference in exactly
-the KD-1 way (see kd1_explains); one that does not is a difference. They come last so that the
-numbers and contents of the variants of a seed stay what they were.
+the KD-1 way (see kd1_explains); one that does not is a difference. Likewise "KD-4 check" cases
+(a number with U+0085 or U+00A0, white space beyond ASCII: see kd4_explains), and fixed tar cases
+for the text of int()'s error. They come last so that the numbers and contents of the variants
+of a seed stay what they were.
 
 Every difference is printed with the input's SHA-256, and for a zip with the dictionary size of
 each lzma member. A difference that kd1_explains proves to be exactly KD-1 (member, dictionary,
@@ -670,6 +672,38 @@ def kd1_explains(data, want, have):
     return '; '.join(said)
 
 
+KD4_EXPECT = {}  # label of a "KD-4 check" case: (form, the number text with the white space)
+
+
+def kd4_explains(label, want, have):
+    """A sentence when the C++ view is exactly KD-4's (ARCHIVE_SPEC.md section 9: a number with
+    white space beyond ASCII is refused; Python's int() takes it), else None. The engine raises
+    ValueError where the reference reads the number, as int() does for an invalid literal:
+      - "text" form (the pax header first): the archive cannot be opened, so the C++ view is
+        not an archive, no members, the one reason "archive could not be read (ValueError:
+        invalid literal for int() with base 10: <repr of the number text, cut to 200>)";
+      - "type" form (behind a first member): that member only, and the one reason "tar header
+        unreadable (ValueError)".
+    The reference's view must differ from that (it reads the number)."""
+    form, item = KD4_EXPECT[label]
+    if not have or 'members' not in want:
+        return None
+    if form == 'text':
+        reason = f'archive could not be read (ValueError: invalid literal for int() with base 10: {repr(item)[:200]})'
+        expected = {'is_archive': False, 'members': [], 'complete': False}
+    else:
+        if not want['members'] or bytes.fromhex(want['members'][0]['name_hex']) != b'first.txt':
+            return None
+        reason = 'tar header unreadable (ValueError)'
+        expected = {'is_archive': want['is_archive'], 'members': want['members'][:1], 'complete': False}
+    expected['reasons_hex'] = [as_hex(reason)]
+    if all(want.get(field) == expected[field] for field in FIELDS if field in want):
+        return None  # the reference refuses it too: then this is not KD-4
+    if any(have.get(field) != expected[field] for field in FIELDS if field in want):
+        return None
+    return f'{form} form: the engine refuses {item!r} (white space beyond ASCII), the reference reads it'
+
+
 def lzma_member(dictionary, data=TEXT):
     """A zip lzma member (zipfile's 4-byte header and properties, then the stream) whose
     properties declare `dictionary` bytes; the stream itself is unchanged and decodes."""
@@ -713,6 +747,15 @@ def fixed_cases():
         yield f'tar_int_type_{label}', member('first.txt') + body + member('a.txt') + END, 'fixed'
     for label, value in texts.items():
         yield from both(f'map_{label}', pax([('GNU.sparse.map', value)]))
+    # KD-4 (white space beyond ASCII in a number: Python's int() takes it, the engine refuses it):
+    # each must differ from the reference in exactly that way (kd4_explains)
+    for label, char in (('nel', '\u0085'), ('no_break_space', '\u00a0')):
+        item = '3' + char
+        body = pax([('GNU.sparse.map', ('1,' + item).encode('utf-8'))])
+        KD4_EXPECT[f'tar_kd4_text_map_{label}'] = ('text', item)
+        KD4_EXPECT[f'tar_kd4_type_map_{label}'] = ('type', item)
+        yield f'tar_kd4_text_map_{label}', body + member('a.txt') + END, 'KD-4 check'
+        yield f'tar_kd4_type_map_{label}', member('first.txt') + body + member('a.txt') + END, 'KD-4 check'
     yield from both('size_digit_limit', pax([('GNU.sparse.size', b'9' * 5000)]))
     yield from both('size_not_utf8', pax([('GNU.sparse.size', b'5\xff\xfe')]))
     sparse_10 = pax([('GNU.sparse.major', '1'), ('GNU.sparse.minor', '0'), ('GNU.sparse.name', 'sparse10.bin'),
@@ -831,7 +874,7 @@ def main():
     counts = {field: [0, 0] for field in FIELDS}
     tally = {'inputs': 0, 'archive for the reference': 0, 'archive for C++': 0, 'inputs with a difference': 0,
              'no line from the probe': 0, 'unreadable lines': 0, 'probe failures': 0, 'damaged variants': 0,
-             'known KD-1, not failing (listed)': 0, 'KD-1 checks': 0, 'inputs kept': 0}
+             'known KD-1, not failing (listed)': 0, 'KD-1 checks': 0, 'KD-4 checks': 0, 'inputs kept': 0}
     stopped = False
     shown = 0
     linux_table, out_file = None, None
@@ -890,12 +933,12 @@ def main():
                     out_file.write(json.dumps({'file': name, 'input_sha256': digest, 'view': want}) + '\n')
                 have = want if REFERENCE_ONLY else got.get(name)
                 tally['inputs'] += 1
-                tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check') else 1
+                tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check', 'KD-4 check') else 1
                 tally['archive for the reference'] += 1 if want['is_archive'] else 0
                 tally['archive for C++'] += 1 if have and have.get('is_archive') else 0
                 if have is None:
                     tally['no line from the probe'] += 1
-                kd1_check = note == 'KD-1 check' and 'members' in want and not REFERENCE_ONLY
+                kd1_check = note in ('KD-1 check', 'KD-4 check') and 'members' in want and not REFERENCE_ONLY
                 different = have is None
                 for field in FIELDS:
                     if field not in want or kd1_check:
@@ -905,16 +948,21 @@ def main():
                         counts[field][1] += 1
                         different = True
                 if kd1_check:
-                    # must differ from the reference in exactly the KD-1 way (and so must differ);
-                    # not in the field counts above
-                    with open(path, 'rb') as f:
-                        explained = kd1_explains(f.read(), want, have)
-                    tally['KD-1 checks'] += 1
+                    # must differ from the reference in exactly the documented way (and so must
+                    # differ); not in the field counts above
+                    kd = note.split()[0]
+                    if kd == 'KD-1':
+                        with open(path, 'rb') as f:
+                            explained = kd1_explains(f.read(), want, have)
+                    else:
+                        explained = kd4_explains(name[6:-4], want, have)
+                    tally[f'{kd} checks'] += 1
                     if explained:
-                        print(f'KD-1 CHECK ok    {name}: {explained}')
+                        print(f'{kd} CHECK ok    {name}: {explained}')
                         different = False
                     else:
-                        print(f'KD-1 CHECK FAIL  {name}: the C++ view is not the reference view changed by KD-1')
+                        print(f'{kd} CHECK FAIL  {name}: the C++ view is not the reference view changed by {kd}\n'
+                              f'      reference: {show(want)}\n      C++:       {show(have)}')
                         different = True
                 if different:
                     with open(path, 'rb') as f:
