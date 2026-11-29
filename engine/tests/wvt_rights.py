@@ -195,8 +195,9 @@ def revocation_measurements(probe, subject):
           f'in the AppContainer {container}')
     # (d) changes the caller's own certificate store: CI runners only (reviewer B-4478); the probe
     # refuses it elsewhere too.
-    if os.environ.get('GITHUB_ACTIONS') != 'true':
-        print('R-REV (d) NOT RUN: not a CI runner')
+    if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        print('R-REV (d) NOT RUN: not a CI runner (GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted '
+              'are both required)')
         return True
     added = probe_records(probe, ['disallow', 'add', subject])
     add = next((r for r in added if r.get('record') == 'disallow'), {})
