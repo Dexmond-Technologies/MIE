@@ -151,6 +151,74 @@ def run_control(probe, name, data, work, original_accepted):
     return True if ruled_mode_verdict else None
 
 
+def probe_records(probe, arguments, timeout=300):
+    try:
+        done = subprocess.run([probe] + arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f'probe {arguments[0]} did not run to its end: {e}')
+        return []
+    records = []
+    for raw in done.stdout.splitlines():
+        try:
+            records.append(json.loads(raw.decode('ascii')))
+        except ValueError:
+            records.append({'record': 'unreadable', 'text': raw[:300].decode('ascii', 'replace')})
+    return records
+
+
+def status_of(answer):
+    return answer.get('status') if isinstance(answer, dict) else None
+
+
+def control_statuses(records, field='empty_path'):
+    """(in-process status, AppContainer status) of a control/revocation run, None where not answered."""
+    here = container = None
+    for r in records:
+        if r.get('record') == 'baseline':
+            here = status_of(r.get(field))
+        elif r.get('record') == 'run':
+            child = r.get('child')
+            container = status_of(child.get(field)) if isinstance(child, dict) else None
+            if not isinstance(child, dict):
+                print(f"      AppContainer child gave no answer: end {r.get('end')}, exit {r.get('exit_code')}, "
+                      f"detail {r.get('detail')!r}")
+    return here, container
+
+
+def revocation_measurements(probe, subject):
+    """R-REV, reviewer B-4477. No network anywhere. (a) whole-chain revocation from cached data only.
+    (d) the subject's OWN leaf certificate in CurrentUser\\Disallowed: explicit distrust expected
+    (0x800B0111 TRUST_E_EXPLICIT_DISTRUST), then the leaf is removed and the store's count printed.
+    Returns False only when the leaf could not be removed again."""
+    here, container = control_statuses(probe_records(probe, ['revocation', subject]), 'wholechain_empty_path')
+    print(f'R-REV (a) whole-chain revocation, cached data only, empty path: in this process {here}; '
+          f'in the AppContainer {container}')
+    added = probe_records(probe, ['disallow', 'add', subject])
+    add = next((r for r in added if r.get('record') == 'disallow'), {})
+    print(f"R-REV (d) setup: leaf sha1 {add.get('leaf_sha1_thumbprint')} into CurrentUser\\Disallowed: added "
+          f"{add.get('added')}; count before {add.get('count_before')}, after {add.get('count_after')}"
+          + (f"; error {add['error']}" if 'error' in add else ''))
+    if not add.get('added'):
+        print('R-REV (d): NOT SHOWN (the leaf was not added by this run; nothing is removed)')
+        return True
+    removed_ok = False
+    try:
+        here, container = control_statuses(probe_records(probe, ['control', subject]))
+        for where, status in (('in this process', here), ('in the AppContainer', container)):
+            distrust = status is not None and status.upper() == '0X800B0111'
+            print(f"R-REV (d) leaf disallowed, empty path, {where}: status {status} "
+                  f"{'EXPLICIT DISTRUST SHOWN' if distrust else 'explicit distrust NOT SHOWN'}")
+    finally:
+        gone = probe_records(probe, ['disallow', 'remove', subject])
+        remove = next((r for r in gone if r.get('record') == 'disallow'), {})
+        removed_ok = bool(remove.get('removed'))
+        print(f"R-REV (d) clean-up: leaf removed {remove.get('removed')}; count before {remove.get('count_before')}, "
+              f"after {remove.get('count_after')}" + (f"; error {remove['error']}" if 'error' in remove else ''))
+    here, container = control_statuses(probe_records(probe, ['control', subject]))
+    print(f'R-REV (d) after the clean-up, the original again: in this process {here}; in the AppContainer {container}')
+    return removed_ok
+
+
 def candidates():
     roots = [os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), d)
              for d in ('Windows Defender', 'PowerShell', 'dotnet', 'Microsoft Office', 'Common Files\\microsoft shared')]
@@ -294,9 +362,14 @@ def main():
         results['tampered'] = run_control(probe, 'tampered', tampered, work, original_accepted)
     for name, verdict in results.items():
         print(f"CONTROL {name}: {'PASS (trust verdict in the AppContainer)' if verdict else 'FAIL (accepted)' if verdict is False else 'NOT SHOWN'}")
+    # R-REV measurements (B-4477) on the measured copy itself.
+    cleaned = revocation_measurements(probe, copy)
     shutil.rmtree(work, ignore_errors=True)
-    # The measurement never fails; an ACCEPTED control does (the mode would accept what it must refuse).
-    return 1 if any(v is False for v in results.values()) else 0
+    # The measurement never fails; an ACCEPTED control does (the mode would accept what it must refuse),
+    # and so does a leaf this run put into the Disallowed store and could not take out again.
+    if not cleaned:
+        print('FAIL  the leaf added to CurrentUser\\Disallowed could not be removed')
+    return 1 if any(v is False for v in results.values()) or not cleaned else 0
 
 
 if __name__ == '__main__':

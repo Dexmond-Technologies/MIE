@@ -13,6 +13,12 @@
 //   mie-wvt-rights-probe control FILE
 //       a negative control in the ruled mode only (AppContainer, inherited read handle, empty
 //       path; reviewer B-4471): the in-process empty-path answer, then the AppContainer child's.
+//   mie-wvt-rights-probe revocation FILE
+//       R-REV (a), reviewer B-4477: whole-chain revocation from CACHED data only, empty path, in
+//       this process and in the AppContainer child. No network anywhere.
+//   mie-wvt-rights-probe disallow add|remove FILE
+//       R-REV (d): puts FILE's own signer certificate into, or takes it out of, the CurrentUser
+//       Disallowed store; prints the store's count before and after. Test runners only.
 //   mie-wvt-rights-probe child MODE
 //       the child: takes the handed-over file and asks WinVerifyTrust twice (with the path read
 //       back from the handle, and with an empty path), and prints what it runs as.
@@ -116,7 +122,7 @@ std::string win_error(const char* what, DWORD code) { return std::string(what) +
 
 // WinVerifyTrust on `handle`, with the same flags as second_check.cpp. `with_path`: the path is
 // read back from the handle; otherwise an empty path is given (the UNSURE point there).
-json ask(HANDLE handle, bool with_path) {
+json ask(HANDLE handle, bool with_path, bool wholechain_cache_only = false) {
     json out;
     wchar_t path[1024] = L"";
     if (with_path) {
@@ -138,11 +144,16 @@ json ask(HANDLE handle, bool with_path) {
     WINTRUST_DATA trust{};
     trust.cbStruct = sizeof(trust);
     trust.dwUIChoice = WTD_UI_NONE;
-    trust.fdwRevocationChecks = WTD_REVOKE_NONE;
+    // The product's setting (second_check.cpp): no revocation check, cached data only. R-REV (a)
+    // measures whole-chain revocation from cached data only, never from the network.
+    trust.fdwRevocationChecks = wholechain_cache_only ? WTD_REVOKE_WHOLECHAIN : WTD_REVOKE_NONE;
     trust.dwUnionChoice = WTD_CHOICE_FILE;
     trust.pFile = &file_info;
     trust.dwStateAction = WTD_STATEACTION_VERIFY;
-    trust.dwProvFlags = WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL;
+    trust.dwProvFlags = wholechain_cache_only ? (WTD_REVOCATION_CHECK_CHAIN | WTD_CACHE_ONLY_URL_RETRIEVAL)
+                                              : (WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL);
+    out["revocation"] = wholechain_cache_only ? "WTD_REVOKE_WHOLECHAIN, WTD_REVOCATION_CHECK_CHAIN | WTD_CACHE_ONLY_URL_RETRIEVAL"
+                                              : "WTD_REVOKE_NONE, WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL";
     const LONG status = ::WinVerifyTrust(nullptr, &action, &trust);
     out["status"] = hex32(static_cast<unsigned long>(status));
     out["accepted"] = status == ERROR_SUCCESS;
@@ -219,6 +230,7 @@ int child(const std::string& mode) {
     const HANDLE handle = reinterpret_cast<HANDLE>(file->native_handle());
     line["with_path"] = ask(handle, true);
     line["empty_path"] = ask(handle, false);
+    if (mode == "appcontainer-wholechain") line["wholechain_empty_path"] = ask(handle, false, true);
     print(line);
     return 0;
 }
@@ -433,7 +445,7 @@ json run_sandboxed(const std::filesystem::path& self, const std::string& mode, c
     limits.memory_bytes = kMemoryBytes;
     limits.wall_seconds = static_cast<int>(kWaitMilliseconds / 1000);
     mie::sandbox::RunOptions options;
-    options.confine = mode == "appcontainer";  // "user": the same job limits, the user's own token
+    options.confine = mode != "user";  // only "user": the same job limits, the user's own token
     const mie::sandbox::ChildResult result =
         mie::sandbox::run_confined(self, {"child", mode}, &file, {}, limits, kMaxOutputBytes, options);
     json r;
@@ -505,6 +517,111 @@ int control(const std::filesystem::path& self, const std::filesystem::path& subj
     return 0;
 }
 
+// R-REV (a), reviewer B-4477: whole-chain revocation from cached data only (no network), with an
+// empty path, in this process and in the AppContainer child.
+int revocation(const std::filesystem::path& self, const std::filesystem::path& subject) {
+    mie::io::IoError io_error;
+    std::unique_ptr<mie::io::File> file = mie::io::open_regular(subject, io_error);
+    if (!file) {
+        print(json{{"record", "error"}, {"error", std::string("cannot open the file: ") + mie::io::to_string(io_error.code)}});
+        return 1;
+    }
+    json baseline;
+    baseline["record"] = "baseline";
+    baseline["mode"] = "this process, the handle that opened the file";
+    baseline["wholechain_empty_path"] = ask(reinterpret_cast<HANDLE>(file->native_handle()), false, true);
+    print(baseline);
+    print(run_sandboxed(self, "appcontainer-wholechain", *file));
+    return 0;
+}
+
+std::string hex_bytes(const unsigned char* data, DWORD size) {
+    std::string out;
+    char two[3];
+    for (DWORD i = 0; i < size; ++i) {
+        std::snprintf(two, sizeof two, "%02x", data[i]);
+        out += two;
+    }
+    return out;
+}
+
+// The signer's (leaf) certificate of FILE's embedded signature, read from the signature itself
+// (CryptQueryObject and the signer info; no chain is built, so no chain-engine cache is warmed).
+PCCERT_CONTEXT signer_leaf(const std::filesystem::path& subject, json& line) {
+    HCERTSTORE store = nullptr;
+    HCRYPTMSG message = nullptr;
+    if (!::CryptQueryObject(CERT_QUERY_OBJECT_FILE, subject.c_str(), CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+                            CERT_QUERY_FORMAT_FLAG_BINARY, 0, nullptr, nullptr, nullptr, &store, &message, nullptr)) {
+        line["error"] = win_error("CryptQueryObject", ::GetLastError());
+        return nullptr;
+    }
+    PCCERT_CONTEXT leaf = nullptr;
+    DWORD size = 0;
+    if (::CryptMsgGetParam(message, CMSG_SIGNER_CERT_INFO_PARAM, 0, nullptr, &size) && size > 0) {
+        std::vector<unsigned char> info(size);
+        if (::CryptMsgGetParam(message, CMSG_SIGNER_CERT_INFO_PARAM, 0, info.data(), &size)) {
+            leaf = ::CertFindCertificateInStore(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT,
+                                                info.data(), nullptr);
+        }
+    }
+    if (leaf == nullptr) line["error"] = win_error("finding the signer certificate", ::GetLastError());
+    ::CryptMsgClose(message);
+    ::CertCloseStore(store, 0);
+    return leaf;
+}
+
+int count_certificates(HCERTSTORE store) {
+    int count = 0;
+    PCCERT_CONTEXT each = nullptr;
+    while ((each = ::CertEnumCertificatesInStore(store, each)) != nullptr) ++count;
+    return count;
+}
+
+// R-REV (d), reviewer B-4477: puts the measured file's OWN leaf certificate into (add) or takes it
+// out of (remove) the CurrentUser Disallowed store, and prints the store's count before and after.
+// The asks in between run in a separate process (control FILE), so this process's chain engine plays
+// no part. "remove" deletes only an entry equal to this file's leaf; the caller removes only what its
+// own add put there.
+int disallow(const std::string& action, const std::filesystem::path& subject) {
+    json line;
+    line["record"] = "disallow";
+    line["action"] = action;
+    PCCERT_CONTEXT leaf = signer_leaf(subject, line);
+    if (leaf == nullptr) {
+        print(line);
+        return 1;
+    }
+    unsigned char thumb[20];
+    DWORD thumb_size = sizeof thumb;
+    if (::CertGetCertificateContextProperty(leaf, CERT_SHA1_HASH_PROP_ID, thumb, &thumb_size)) {
+        line["leaf_sha1_thumbprint"] = hex_bytes(thumb, thumb_size);
+    }
+    HCERTSTORE disallowed = ::CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_CURRENT_USER, L"Disallowed");
+    if (disallowed == nullptr) {
+        line["error"] = win_error("CertOpenStore(CurrentUser Disallowed)", ::GetLastError());
+        ::CertFreeCertificateContext(leaf);
+        print(line);
+        return 1;
+    }
+    line["count_before"] = count_certificates(disallowed);
+    if (action == "add") {
+        const bool added = ::CertAddCertificateContextToStore(disallowed, leaf, CERT_STORE_ADD_NEW, nullptr) != FALSE;
+        line["added"] = added;
+        if (!added) line["error"] = win_error("CertAddCertificateContextToStore", ::GetLastError());
+    } else {
+        PCCERT_CONTEXT present =
+            ::CertFindCertificateInStore(disallowed, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_EXISTING, leaf, nullptr);
+        const bool removed = present != nullptr && ::CertDeleteCertificateFromStore(present) != FALSE;  // frees `present`
+        line["removed"] = removed;
+        if (!removed) line["error"] = win_error(present == nullptr ? "finding the leaf in Disallowed" : "CertDeleteCertificateFromStore", ::GetLastError());
+    }
+    line["count_after"] = count_certificates(disallowed);
+    ::CertCloseStore(disallowed, 0);
+    ::CertFreeCertificateContext(leaf);
+    print(line);
+    return 0;
+}
+
 bool own_path(std::filesystem::path& out) {
     wchar_t self[32768];
     const DWORD length = ::GetModuleFileNameW(nullptr, self, 32768);
@@ -520,12 +637,22 @@ bool own_path(std::filesystem::path& out) {
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "child") return child(argv[2]);
-    if (argc == 3 && (std::string(argv[1]) == "measure" || std::string(argv[1]) == "control")) {
-        std::filesystem::path self;
-        if (!own_path(self)) return 1;
-        const std::filesystem::path subject(argv[2]);
-        return std::string(argv[1]) == "measure" ? measure(self, subject) : control(self, subject);
+    if (argc == 4 && std::string(argv[1]) == "disallow" &&
+        (std::string(argv[2]) == "add" || std::string(argv[2]) == "remove")) {
+        return disallow(argv[2], std::filesystem::path(argv[3]));
     }
-    std::fputs("usage: mie-wvt-rights-probe measure FILE | control FILE | child MODE\n", stderr);
+    if (argc == 3) {
+        const std::string command = argv[1];
+        if (command == "measure" || command == "control" || command == "revocation") {
+            std::filesystem::path self;
+            if (!own_path(self)) return 1;
+            const std::filesystem::path subject(argv[2]);
+            return command == "measure" ? measure(self, subject)
+                 : command == "control" ? control(self, subject)
+                                        : revocation(self, subject);
+        }
+    }
+    std::fputs("usage: mie-wvt-rights-probe measure FILE | control FILE | revocation FILE | disallow add|remove FILE"
+               " | child MODE\n", stderr);
     return 2;
 }
