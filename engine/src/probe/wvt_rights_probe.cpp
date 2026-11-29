@@ -10,6 +10,9 @@
 //       asks WinVerifyTrust about it on that handle in this process (the baseline), then starts
 //       itself as a child in each of four ways, hands the handle over read-only and prints the
 //       child's answer. One line of ASCII JSON per record.
+//   mie-wvt-rights-probe control FILE
+//       a negative control in the ruled mode only (AppContainer, inherited read handle, empty
+//       path; reviewer B-4471): the in-process empty-path answer, then the AppContainer child's.
 //   mie-wvt-rights-probe child MODE
 //       the child: takes the handed-over file and asks WinVerifyTrust twice (with the path read
 //       back from the handle, and with an empty path), and prints what it runs as.
@@ -482,19 +485,47 @@ int measure(const std::filesystem::path& self, const std::filesystem::path& subj
     return 0;
 }
 
+// A negative control in the ruled mode only (reviewer B-4471 condition 1: the helper runs in the
+// AppContainer with the inherited read handle and an EMPTY path): the in-process answer with an
+// empty path on the opening handle, then the AppContainer child's. A control file (unsigned, or a
+// signed copy with one byte changed in its signed range) must not be accepted in either.
+int control(const std::filesystem::path& self, const std::filesystem::path& subject) {
+    mie::io::IoError io_error;
+    std::unique_ptr<mie::io::File> file = mie::io::open_regular(subject, io_error);
+    if (!file) {
+        print(json{{"record", "error"}, {"error", std::string("cannot open the file: ") + mie::io::to_string(io_error.code)}});
+        return 1;
+    }
+    json baseline;
+    baseline["record"] = "baseline";
+    baseline["mode"] = "this process, the handle that opened the file";
+    baseline["empty_path"] = ask(reinterpret_cast<HANDLE>(file->native_handle()), false);
+    print(baseline);
+    print(run_sandboxed(self, "appcontainer", *file));
+    return 0;
+}
+
+bool own_path(std::filesystem::path& out) {
+    wchar_t self[32768];
+    const DWORD length = ::GetModuleFileNameW(nullptr, self, 32768);
+    if (length == 0 || length >= 32768) {
+        print(json{{"record", "error"}, {"error", win_error("GetModuleFileName", ::GetLastError())}});
+        return false;
+    }
+    out = std::filesystem::path(std::wstring(self, length));
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "child") return child(argv[2]);
-    if (argc == 3 && std::string(argv[1]) == "measure") {
-        wchar_t self[32768];
-        const DWORD length = ::GetModuleFileNameW(nullptr, self, 32768);
-        if (length == 0 || length >= 32768) {
-            print(json{{"record", "error"}, {"error", win_error("GetModuleFileName", ::GetLastError())}});
-            return 1;
-        }
-        return measure(std::filesystem::path(std::wstring(self, length)), std::filesystem::path(argv[2]));
+    if (argc == 3 && (std::string(argv[1]) == "measure" || std::string(argv[1]) == "control")) {
+        std::filesystem::path self;
+        if (!own_path(self)) return 1;
+        const std::filesystem::path subject(argv[2]);
+        return std::string(argv[1]) == "measure" ? measure(self, subject) : control(self, subject);
     }
-    std::fputs("usage: mie-wvt-rights-probe measure FILE | child MODE\n", stderr);
+    std::fputs("usage: mie-wvt-rights-probe measure FILE | control FILE | child MODE\n", stderr);
     return 2;
 }

@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""At which rights does WinVerifyTrust still accept a file? A MEASUREMENT, not a test: it never
-fails (exit 0), except for a usage error (exit 2). Windows only.
+"""At which rights does WinVerifyTrust still accept a file? A MEASUREMENT, not a test: the
+measurement itself never fails (exit 0); exit 1 only when a NEGATIVE CONTROL is accepted (below);
+exit 2 on a usage error. Windows only.
+
+Negative controls (reviewer B-4471 condition 1), in the ruled mode only (AppContainer, inherited
+read handle, empty path) and in this process for comparison: an unsigned copy (certificate table
+removed) and a tampered copy (one byte changed in the first section) of the measured file. Each
+prints its status code; either one ACCEPTED fails the test.
 
 Reviewer's term 1 for the Windows second-check helper (SIGNATURE_INTEGRATION.md sections 19 and
 25.1): "a separate, short-lived helper process at the lowest rights at which WinVerifyTrust
@@ -46,6 +52,85 @@ def embedded_signature(data):
         return size > 0 and address > 0 and address + size == len(data)
     except struct.error:
         return False
+
+
+def certificate_entry(data):
+    """(offset of the certificate-table directory entry, table address, table size), or None."""
+    try:
+        pe = struct.unpack_from('<I', data, 0x3C)[0]
+        opt = pe + 24
+        magic = struct.unpack_from('<H', data, opt)[0]
+        entry = opt + (128 if magic == 0x10B else 144 if magic == 0x20B else -1)
+        if entry < opt:
+            return None
+        address, size = struct.unpack_from('<II', data, entry)
+        return entry, address, size
+    except struct.error:
+        return None
+
+
+def unsigned_copy(data):
+    """The signed file with its certificate table removed: directory entry zeroed, table cut off."""
+    entry, address, _ = certificate_entry(data)
+    out = bytearray(data[:address])
+    out[entry:entry + 8] = b'\0' * 8
+    return bytes(out)
+
+
+def tampered_copy(data):
+    """The signed file with one byte changed in its signed range: the middle byte of the first
+    section's raw data (hashed by Authenticode; not the checksum, the certificate entry or table).
+    Returns (bytes, offset)."""
+    pe = struct.unpack_from('<I', data, 0x3C)[0]
+    sections = pe + 24 + struct.unpack_from('<H', data, pe + 20)[0]
+    raw_size, raw_pointer = struct.unpack_from('<II', data, sections + 16)
+    _, address, _ = certificate_entry(data)
+    at = raw_pointer + raw_size // 2
+    if raw_size == 0 or at >= address:
+        return None, None
+    out = bytearray(data)
+    out[at] ^= 0xFF
+    return bytes(out), at
+
+
+def run_control(probe, name, data, work):
+    """Runs one negative control in the ruled mode (B-4471 condition 1). True when shown refused,
+    False when accepted (a failure), None when not shown."""
+    path = os.path.join(work, f'control-{name}.dll')
+    with open(path, 'wb') as f:
+        f.write(data)
+    try:
+        done = subprocess.run([probe, 'control', path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f'CONTROL {name}: NOT SHOWN: the probe did not run to its end: {e}')
+        return None
+    answers = {}
+    for raw in done.stdout.splitlines():
+        try:
+            record = json.loads(raw.decode('ascii'))
+        except ValueError:
+            continue
+        if record.get('record') == 'baseline':
+            answers['in this process (empty path)'] = record.get('empty_path')
+        elif record.get('record') == 'run':
+            child = record.get('child')
+            answers['appcontainer (empty path)'] = child.get('empty_path') if isinstance(child, dict) else None
+            if not isinstance(child, dict):
+                print(f"CONTROL {name}: the AppContainer child gave no answer: end {record.get('end')}, exit "
+                      f"{record.get('exit_code')}, detail {record.get('detail')!r}")
+    verdict = True
+    for where in ('in this process (empty path)', 'appcontainer (empty path)'):
+        answer = answers.get(where)
+        if not isinstance(answer, dict):
+            print(f'CONTROL {name}: {where}: NOT SHOWN (no answer)')
+            verdict = None if verdict is not False else False
+            continue
+        refused = not answer.get('accepted')
+        print(f"CONTROL {name}: {where}: status {answer.get('status')} "
+              f"{'REFUSED' if refused else 'ACCEPTED: FAIL'}")
+        if not refused:
+            verdict = False
+    return verdict
 
 
 def candidates():
@@ -169,8 +254,27 @@ def main():
                   f'(accepted in: {", ".join(accepted)}; of {", ".join(MODES)})')
         else:
             print(f'LOWEST RIGHTS AT WHICH WinVerifyTrust ACCEPTED ({label}): NONE of {", ".join(MODES)}')
+    for mode, record in runs.items():
+        if not (isinstance(record.get('child'), dict) and 'with_path' in record['child']):
+            print(f"NOT MEASURED  {mode}: the child exited {record.get('exit_code')} without an answer; nothing is "
+                  f"claimed about this mode (reviewer B-4471 condition 4)")
+
+    # Negative controls in the ruled mode: AppContainer, inherited read handle, empty path (B-4471).
+    # An unsigned PE must not be accepted; a signed copy with one byte changed in the signed range must
+    # be refused (TRUST_E_BAD_DIGEST 0x80096010 expected, any refusal counts).
+    tampered, at = tampered_copy(data)
+    results = {'unsigned': run_control(probe, 'unsigned', unsigned_copy(data), work)}
+    if tampered is None:
+        print('CONTROL tampered: NOT SHOWN: no byte of the first section lies before the certificate table')
+        results['tampered'] = None
+    else:
+        print(f'CONTROL tampered: byte at offset {at} (middle of the first section) changed')
+        results['tampered'] = run_control(probe, 'tampered', tampered, work)
+    for name, verdict in results.items():
+        print(f"CONTROL {name}: {'PASS (refused)' if verdict else 'FAIL (accepted)' if verdict is False else 'NOT SHOWN'}")
     shutil.rmtree(work, ignore_errors=True)
-    return 0
+    # The measurement never fails; an ACCEPTED control does (the mode would accept what it must refuse).
+    return 1 if any(v is False for v in results.values()) else 0
 
 
 if __name__ == '__main__':
