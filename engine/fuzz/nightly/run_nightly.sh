@@ -277,6 +277,7 @@ if [ -n "$PARITY_TESTS" ]; then
             (
                 MIE_PE_TOTAL_VARIANTS="$PARITY_TOTAL" MIE_PE_SEED="$PARITY_SEED" \
                 MIE_ARCHIVE_VARIANTS="$PARITY_TOTAL" MIE_ARCHIVE_SEED="$PARITY_SEED" \
+                MIE_ARCHIVE_KEEP_DIFFS="$RUN_DIR/archive-diffs" \
                 MIE_PARITY_DEADLINE_UNIX="$PARITY_DEADLINE_UNIX" nice -n 10 \
                     "$VENV/bin/python" "$SRC/engine/tests/$test.py" "$BUILD_ENGINE/$probe" "$SRC" \
                     >"$RUN_DIR/$test.log" 2>&1

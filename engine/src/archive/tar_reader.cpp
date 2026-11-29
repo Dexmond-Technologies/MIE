@@ -44,12 +44,24 @@ void strip_slashes(std::string& name) {
     while (!name.empty() && name.back() == '/') name.pop_back();
 }
 
-// int(text, base) of Python for base 8 and 10, ASCII only: white space around, a sign, for
-// base 8 an optional "0o", digits with single underscores between them. false = ValueError.
+// int(text, base) of Python for base 8 and 10 (Objects/longobject.c: PyLong_FromString,
+// long_from_string_base, _PyLong_FromBytes, PyLong_FromUnicodeObject), ASCII only: white space
+// around, a sign, for base 8 an optional "0o", digits with single underscores between them.
+// Python reads the text as a C string, up to its first NUL: a valid number there with more
+// than 4300 digits (base 10) is the digit-limit error, whatever follows; otherwise a NUL makes
+// the text invalid. White space: for a str (is_bytes false) also 0x1c-0x1f, which
+// _PyUnicode_TransformDecimalAndSpaceToASCII turns into spaces; for bytes only Py_ISSPACE.
 // Values beyond 2^100 are held at 2^100. Digits and white space outside ASCII, which Python
-// also accepts, are refused here (ARCHIVE_SPEC.md Q-24).
-bool parse_int(std::string_view text, int base, Num& out) {
-    const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r') || (c >= '\x1c' && c <= '\x1f'); };
+// also accepts in a str, are refused here (ARCHIVE_SPEC.md Q-24).
+enum class IntResult { Ok, Invalid, TooManyDigits };
+constexpr std::size_t kMaxStrDigits = 4300;  // sys.int_info.default_max_str_digits
+
+IntResult parse_python_int(std::string_view whole, int base, bool is_bytes, Num& out, std::size_t& digits) {
+    const auto space = [is_bytes](char c) {
+        return c == ' ' || (c >= '\t' && c <= '\r') || (!is_bytes && c >= '\x1c' && c <= '\x1f');
+    };
+    std::string_view text = whole.substr(0, whole.find('\0'));  // what PyLong_FromString reads
+    const bool nul = text.size() != whole.size();
     while (!text.empty() && space(text.front())) text.remove_prefix(1);
     while (!text.empty() && space(text.back())) text.remove_suffix(1);
     bool negative = false;
@@ -63,14 +75,14 @@ bool parse_int(std::string_view text, int base, Num& out) {
     }
     Num value = 0;
     bool after_underscore = true;  // a number may not begin with an underscore
-    std::size_t digits = 0;
+    digits = 0;
     for (const char c : text) {
         if (c == '_') {
-            if (after_underscore) return false;
+            if (after_underscore) return IntResult::Invalid;
             after_underscore = true;
             continue;
         }
-        if (c < '0' || c >= '0' + base) return false;
+        if (c < '0' || c >= '0' + base) return IntResult::Invalid;
         after_underscore = false;
         digits += 1;
         if (value.hi < (std::int64_t{1} << 36)) {
@@ -78,9 +90,16 @@ bool parse_int(std::string_view text, int base, Num& out) {
             value = (base == 8 ? eight : eight + twice) + Num(c - '0');
         }
     }
-    if (after_underscore || (base == 10 && digits > 4300)) return false;  // 4300: sys.int_info.default_max_str_digits
+    if (after_underscore) return IntResult::Invalid;  // also: no digit at all
+    if (base == 10 && digits > kMaxStrDigits) return IntResult::TooManyDigits;
+    if (nul) return IntResult::Invalid;
     out = negative ? -value : value;
-    return true;
+    return IntResult::Ok;
+}
+
+bool parse_int(std::string_view text, int base, Num& out, bool is_bytes = false) {  // false = ValueError
+    std::size_t digits = 0;
+    return parse_python_int(text, base, is_bytes, out, digits) == IntResult::Ok;
 }
 
 // tarfile.nti (175-195): a number field. Base 256 when the first byte is 0o200 or 0o377,
@@ -119,26 +138,122 @@ Buffer read_sized(PyFile& file, Num count, const Options& options) {
     return file.read(count.lo);
 }
 
-// repr() of the text in int()'s "invalid literal" message; text beyond ASCII is copied as it is.
-[[noreturn]] void bad_int(std::string_view text, bool is_bytes) {
+// The code points from U+0080 on that Python 3.12.16 does not call printable (Unicode 15.0.0;
+// written from the Unicode data file; CI checks that it equals Python 3.12.16's own
+// str.isprintable() with engine/tools/gen_printable_table.py --check).
+struct CodeRange {
+    char32_t first, last;
+};
+constexpr CodeRange kNotPrintable[] = {
+#include "printable_table.inc"
+};
+
+bool printable(char32_t c) {  // Py_UNICODE_ISPRINTABLE, for c >= 0x80
+    const auto after = std::upper_bound(std::begin(kNotPrintable), std::end(kNotPrintable), c,
+                                        [](char32_t value, const CodeRange& range) { return value < range.first; });
+    return after == std::begin(kNotPrintable) || c > (after - 1)->last;
+}
+
+// bytes.decode('utf-8', 'surrogateescape'), as tarfile._decode_pax_field gives a pax value
+// that is not strict UTF-8: each byte that does not begin a valid sequence (Python's rules:
+// no overlong forms, no surrogates, nothing above U+10FFFF) becomes U+DC80-U+DCFF.
+std::u32string decode_utf8_surrogateescape(std::string_view text) {
+    std::u32string out;
+    const auto byte = [&](std::size_t i) { return i < text.size() ? static_cast<unsigned char>(text[i]) : 0u; };
+    const auto tail = [&](std::size_t i) { return byte(i) >= 0x80 && byte(i) <= 0xBF; };
+    for (std::size_t i = 0; i < text.size();) {
+        const unsigned c = byte(i);
+        std::size_t length = 0;
+        unsigned low = 0x80, high = 0xBF;  // the allowed range of the second byte
+        if (c < 0x80) length = 1;
+        else if (c >= 0xC2 && c <= 0xDF) length = 2;
+        else if (c >= 0xE0 && c <= 0xEF) { length = 3; low = c == 0xE0 ? 0xA0 : 0x80; high = c == 0xED ? 0x9F : 0xBF; }
+        else if (c >= 0xF0 && c <= 0xF4) { length = 4; low = c == 0xF0 ? 0x90 : 0x80; high = c == 0xF4 ? 0x8F : 0xBF; }
+        bool valid = length != 0 && i + length <= text.size();
+        if (valid && length > 1) valid = byte(i + 1) >= low && byte(i + 1) <= high;
+        for (std::size_t k = 2; valid && k < length; ++k) valid = tail(i + k);
+        if (!valid) {
+            out.push_back(0xDC00 + c);
+            i += 1;
+            continue;
+        }
+        char32_t point = length == 1 ? c : length == 2 ? (c & 0x1F) : length == 3 ? (c & 0x0F) : (c & 0x07);
+        for (std::size_t k = 1; k < length; ++k) point = (point << 6) | (byte(i + k) & 0x3F);
+        out.push_back(point);
+        i += length;
+    }
+    return out;
+}
+
+void put_utf8(std::string& out, char32_t c) {
+    if (c < 0x80) {
+        out.push_back(static_cast<char>(c));
+    } else if (c < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (c >> 6)));
+        out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    } else if (c < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (c >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (c >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    }
+}
+
+// repr() of a str (unicode_repr) or of bytes (PyBytes_Repr), as code points.
+std::u32string python_repr(const std::u32string& text, bool is_bytes) {
     static constexpr char kHex[] = "0123456789abcdef";
-    const char quote = text.find('\'') != std::string_view::npos && text.find('"') == std::string_view::npos ? '"' : '\'';
-    std::string shown = is_bytes ? "b" : "";
+    const bool single = text.find(U'\'') != std::u32string::npos, dual = text.find(U'"') != std::u32string::npos;
+    const char32_t quote = single && !dual ? U'"' : U'\'';
+    std::u32string shown = is_bytes ? U"b" : U"";
     shown.push_back(quote);
-    for (const char raw : text) {
-        const unsigned char c = static_cast<unsigned char>(raw);
-        if (raw == quote || raw == '\\') {
-            shown += std::string("\\") + raw;
-        } else if (raw == '\t' || raw == '\n' || raw == '\r') {
-            shown += raw == '\t' ? "\\t" : raw == '\n' ? "\\n" : "\\r";
-        } else if (c < 0x20 || c == 0x7f || (is_bytes && c >= 0x80)) {
-            shown += std::string("\\x") + kHex[c >> 4] + kHex[c & 15];
+    const auto hex = [&](char32_t c, int digits) {
+        for (int shift = 4 * (digits - 1); shift >= 0; shift -= 4) shown.push_back(static_cast<char32_t>(kHex[(c >> shift) & 15]));
+    };
+    for (const char32_t c : text) {
+        if (c == quote || c == U'\\') {
+            shown.push_back(U'\\');
+            shown.push_back(c);
+        } else if (c == U'\t' || c == U'\n' || c == U'\r') {
+            shown.push_back(U'\\');
+            shown.push_back(c == U'\t' ? U't' : c == U'\n' ? U'n' : U'r');
+        } else if (c < 0x20 || c == 0x7F || (is_bytes && c >= 0x80) || (c >= 0x80 && !printable(c))) {
+            shown.push_back(U'\\');
+            shown.push_back(c <= 0xFF ? U'x' : c <= 0xFFFF ? U'u' : U'U');
+            hex(c, c <= 0xFF ? 2 : c <= 0xFFFF ? 4 : 8);
         } else {
-            shown.push_back(raw);
+            shown.push_back(c);
         }
     }
     shown.push_back(quote);
-    throw PyError{"ValueError", "invalid literal for int() with base 10: " + shown};
+    return shown;
+}
+
+// The ValueError of int(text) (base 10): the digit limit, or "invalid literal" with the repr
+// of the text cut to 200 characters (%.200R); for bytes, the repr of the first 200 bytes
+// (_PyLong_FromBytes), also cut to 200 characters.
+[[noreturn]] void bad_int(std::string_view text, bool is_bytes) {
+    Num ignored;
+    std::size_t digits = 0;
+    if (parse_python_int(text, 10, is_bytes, ignored, digits) == IntResult::TooManyDigits) {
+        throw PyError{"ValueError", "Exceeds the limit (" + std::to_string(kMaxStrDigits) +
+                                        " digits) for integer string conversion: value has " + std::to_string(digits) +
+                                        " digits; use sys.set_int_max_str_digits() to increase the limit"};
+    }
+    std::u32string points;
+    if (is_bytes) {
+        for (const char c : text.substr(0, 200)) points.push_back(static_cast<unsigned char>(c));
+    } else {
+        points = decode_utf8_surrogateescape(text);
+    }
+    std::u32string shown = python_repr(points, is_bytes);
+    if (shown.size() > 200) shown.resize(200);
+    std::string message = "invalid literal for int() with base 10: ";
+    for (const char32_t c : shown) put_utf8(message, c);
+    throw PyError{"ValueError", message};
 }
 
 // The pax keywords that change a result, in the order they were first set (a Python dict).
@@ -434,7 +549,7 @@ void Tar::sparse_10(Info& next) {
         const std::string text(buf.begin(), end);
         buf.erase(buf.begin(), end + 1);
         Num number;
-        if (!parse_int(text, 10, number)) bad_int(text, true);
+        if (!parse_int(text, 10, number, true)) bad_int(text, true);  // int(bytes)
         return number;
     };
     const Num fields = line(false);

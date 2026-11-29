@@ -32,9 +32,21 @@ test compares is_archive only and checks that the probe gives one valid line per
 Exit code 1 on any difference. Known differences are listed in ARCHIVE_SPEC.md; this test
 does not hide them.
 
+Behind the variants come fixed cases for KD-1 (ARCHIVE_SPEC.md section 9, liblzma memory limit
+256 MiB): a zip lzma member whose dictionary is exactly the limit (must give what the reference
+gives), and "KD-1 check" cases over it, each of which must differ from the reference in exactly
+the KD-1 way (see kd1_explains); one that does not is a difference. They come last so that the
+numbers and contents of the variants of a seed stay what they were.
+
+Every difference is printed with the input's SHA-256, and for a zip with the dictionary size of
+each lzma member. A difference that KD-1 explains exactly is also printed as "KNOWN KD-1"; it is
+STILL counted as a difference (the reviewer decides whether it may pass).
+
 Settings (environment):
   MIE_ARCHIVE_SEED       seed of the generator (default 20261123)
   MIE_ARCHIVE_VARIANTS   least number of damaged variants in all (default 2000)
+  MIE_ARCHIVE_KEEP_DIFFS a folder: the first 50 differing inputs are copied there, with
+                         notes.jsonl (name, what was done, SHA-256)
 """
 import bz2
 import gc
@@ -45,6 +57,7 @@ import json
 import lzma
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -87,6 +100,9 @@ def deadline_text():
 FIELDS = ('is_archive', 'members', 'reasons_hex', 'complete')
 TEXT = b'The garden needs water on Tuesday.\r\n' * 8
 MIB = 1024 * 1024
+LZMA_LIMIT = 256 * MIB  # Options::lzma_memory_limit, engine/include/mie/archive.hpp (KD-1)
+KEEP_DIR = os.environ.get('MIE_ARCHIVE_KEEP_DIFFS', '')
+KEEP_MAX = 50
 
 
 # ---- zip, written by hand so that every field can be set ------------------------------------
@@ -518,6 +534,135 @@ def damaged(rng, data):
     return bytes(out), f'special byte at {at}'
 
 
+# ---- KD-1: the liblzma memory limit ----------------------------------------------------------------
+
+def zip_lzma_dictionaries(data):
+    """Every zip local header of method 14 found in data, as (name bytes, offset of the local
+    header, offset of the member's 4-byte LZMA header, dictionary size or None). The dictionary
+    is read as zipfile.LZMADecompressor reads it: properties of the length in bytes 2-3 of that
+    header, decoded by lzma._decode_filter_properties (None when they cannot be decoded)."""
+    found = []
+    at = data.find(b'PK\x03\x04')
+    while at >= 0:
+        if at + 30 <= len(data) and struct.unpack_from('<H', data, at + 8)[0] == 14:
+            name_length, extra_length = struct.unpack_from('<HH', data, at + 26)
+            name = data[at + 30:at + 30 + name_length]
+            start = at + 30 + name_length + extra_length
+            dictionary = None
+            if start + 4 <= len(data):
+                psize = struct.unpack_from('<H', data, start + 2)[0]
+                try:
+                    dictionary = lzma._decode_filter_properties(lzma.FILTER_LZMA1, data[start + 4:start + 4 + psize])['dict_size']
+                except (lzma.LZMAError, ValueError, KeyError):
+                    dictionary = None
+            found.append((name, at, start, dictionary))
+        at = data.find(b'PK\x03\x04', at + 1)
+    return found
+
+
+MEMBER_FAILED = re.compile(rb'member extraction failed: (.*) \(([A-Za-z_]+)\)', re.S)
+
+
+def kd1_explains(data, want, have):
+    """A sentence when the C++ view is EXACTLY the reference's view changed by KD-1, else None.
+    KD-1: a zip lzma member whose dictionary is above the limit fails with HardCeiling. So: the
+    C++ reasons name members, each with "(HardCeiling)", that have a local header of method 14
+    whose dictionary (read here, independently of both readers) is above the limit; in the
+    reference's view each such member is either extracted (its entry is then removed and the
+    C++ reason put at the C++ position) or failed with another error type (that reason then gets
+    "HardCeiling"); after that every field must be equal. Not checked: whether the reference
+    would have placed the reason at the same position."""
+    if not have or 'members' not in want or want.get('is_archive') != have.get('is_archive'):
+        return None
+    over = {}
+    for name, _, start, dictionary in zip_lzma_dictionaries(data):
+        if dictionary is not None and dictionary > LZMA_LIMIT:
+            over[name] = (start, dictionary)
+    if not over:
+        return None
+    have_reasons = [bytes.fromhex(r) for r in have.get('reasons_hex', [])]
+    reasons = [bytes.fromhex(r) for r in want.get('reasons_hex', [])]
+    members = list(want.get('members', []))
+    said = []
+    for position, reason in enumerate(have_reasons):
+        match = MEMBER_FAILED.fullmatch(reason)
+        if not match or match.group(2) != b'HardCeiling' or match.group(1) not in over:
+            continue
+        name = match.group(1)
+        failed = [i for i, r in enumerate(reasons)
+                  if (m := MEMBER_FAILED.fullmatch(r)) and m.group(1) == name and m.group(2) != b'HardCeiling']
+        entries = [m for m in members if bytes.fromhex(m['name_hex']) == name]
+        if len(failed) == 1 and not entries:
+            reference_type = MEMBER_FAILED.fullmatch(reasons[failed[0]]).group(2).decode()
+            reasons[failed[0]] = reason
+            said.append(f'{name!r}: the reference failed it too ({reference_type})')
+        elif len(entries) == 1 and not failed:
+            members.remove(entries[0])
+            reasons.insert(min(position, len(reasons)), reason)
+            said.append(f'{name!r}: the reference extracted it')
+        else:
+            return None
+        start, dictionary = over[name]
+        said[-1] += f', dictionary {dictionary} bytes (LZMA header at offset {start}) > limit {LZMA_LIMIT}'
+    if not said:
+        return None
+    changed = {'is_archive': want['is_archive'], 'members': members, 'reasons_hex': [r.hex() for r in reasons],
+               'complete': not reasons}
+    if any(changed[field] != have.get(field) for field in FIELDS if field in want):
+        return None
+    return '; '.join(said)
+
+
+def lzma_member(dictionary, data=TEXT):
+    """A zip lzma member (zipfile's 4-byte header and properties, then the stream) whose
+    properties declare `dictionary` bytes; the stream itself is unchanged and decodes."""
+    packed = pack_member(14, data)
+    return packed[:5] + struct.pack('<I', dictionary) + packed[9:]
+
+
+def fixed_cases():
+    """(label, bytes, note): the KD-1 cases, behind all variants (see the module text)."""
+    def mixed(dictionary):
+        return zip_file([E('a', method=0), E('b', method=8), E('c', method=12),
+                         E('d', method=14, packed=lzma_member(dictionary))])
+    yield 'zip_lzma_dictionary_at_limit', zip_file([E('a.txt', method=14, packed=lzma_member(LZMA_LIMIT))]), 'fixed'
+    yield 'zip_mixed_dictionary_at_limit', mixed(LZMA_LIMIT), 'fixed'
+    # over the limit: 1 byte over and 1 GiB (not 4 GiB: the reference really asks liblzma for
+    # the dictionary, and a machine without overcommit room would refuse that)
+    yield 'zip_lzma_dictionary_over_limit', zip_file([E('a.txt', method=14, packed=lzma_member(LZMA_LIMIT + 1)),
+                                                     E('b.txt', method=0)]), 'KD-1 check'
+    yield 'zip_mixed_dictionary_over_limit', mixed(LZMA_LIMIT + 1), 'KD-1 check'
+    yield 'zip_mixed_dictionary_1_gib', mixed(1024 * MIB), 'KD-1 check'
+    # The text of int()'s ValueError in the coverage reason (night of 2026-11-25, seed 20261125:
+    # bytes that are not UTF-8 shown as \udcXX, the repr cut at 200 characters). A str from a
+    # pax value (GNU.sparse.map, GNU.sparse.size) and bytes (the GNU sparse 1.0 map).
+    texts = {
+        'not_utf8': b'1,3\x80\x00', 'c1_control': '1,3\u0085'.encode(), 'no_break_space': '1,3 '.encode(),
+        'printable_latin': '1,é9'.encode(), 'line_separator': '1, '.encode(),
+        'tag_character': '1,\U000e0001'.encode(), 'emoji': '1,\U0001f600'.encode(), 'unassigned': '1,͸'.encode(),
+        'single_quote': b"1,a'b", 'both_quotes': b'1,a\'b"c', 'backslash': b'1,a\\b\tc',
+        'long_text': b'1,' + b'x' * 300, 'long_escapes': b'1,' + b'\x80' * 100, 'long_mixed': b'1,' + b'\xc3\xa9\x01' * 90,
+        'digit_limit': b'1,' + b'7' * 4301, 'digit_limit_then_nul': b'1,' + b'7' * 4301 + b'\x00x',
+        'at_digit_limit_then_nul': b'1,' + b'7' * 4300 + b'\x00x', 'digits_then_nul': b'1,12\x00',
+        'str_space_1c': b'1,\x1c5,7,\x1f8', 'empty_item': b'1,,2', 'underscores': b'1,1__2',
+    }
+    for label, value in texts.items():
+        yield f'tar_int_text_map_{label}', (member('first.txt') + pax([('GNU.sparse.map', value)]) + member('a.txt') + END), 'fixed'
+    yield 'tar_int_text_size_digit_limit', (member('first.txt') + pax([('GNU.sparse.size', b'9' * 5000)]) +
+                                            member('a.txt') + END), 'fixed'
+    yield 'tar_int_text_size_not_utf8', (member('first.txt') + pax([('GNU.sparse.size', b'5\xff\xfe')]) +
+                                         member('a.txt') + END), 'fixed'
+    sparse_10 = pax([('GNU.sparse.major', '1'), ('GNU.sparse.minor', '0'), ('GNU.sparse.name', 'sparse10.bin'),
+                     ('GNU.sparse.realsize', str(len(TEXT)))])
+    lines = {
+        'first_long_nul': b'\x00' * 300 + b'\n', 'first_high_bytes': b'1\x80\xff\n', 'first_space_1c': b'\x1c1\n0\n5\n',
+        'second_space_1f': b'1\n\x1f0\n5\n', 'second_quote': b"1\n0'\n5\n", 'second_long': b'1\n' + b'\xc3\xa9' * 400 + b'\n5\n',
+    }
+    for label, text in lines.items():
+        yield f'tar_int_text_sparse_1_0_{label}', (member('first.txt') + sparse_10 + tar_header('x', 512 + len(TEXT)) +
+                                                   blocks(text) + blocks(TEXT) + END), 'fixed'
+
+
 # ---- the two sides ------------------------------------------------------------------------------
 
 def build_engine(work):
@@ -592,6 +737,13 @@ def all_cases(rng):
             bases.append(('setS_' + name, data))
     for group in (zip_bases(), tar_bases(), compressed_bases(rng), other_bases(rng)):
         bases.extend(sorted(group.items()))
+    # Where the LZMA properties lie in each base (the dictionary size is at that header + 5 to + 8),
+    # with the base's SHA-256: a damaged variant's offset can be placed even on a machine whose
+    # compression libraries make other bytes.
+    for label, data in bases:
+        for member, header_at, start, dictionary in zip_lzma_dictionaries(data):
+            print(f'base {label}: sha256 {hashlib.sha256(data).hexdigest()}, lzma member {member!r} local header at '
+                  f'{header_at}, LZMA header at {start} (dictionary bytes {start + 5}-{start + 8}), dictionary {dictionary}')
     index = 0
     for label, data in bases:
         yield f'{index:05d}_{label[:60]}.bin', data, 'base'
@@ -605,13 +757,17 @@ def all_cases(rng):
             changed, what = damaged(rng, data)
             yield f'{index:05d}_{label[:40]}_v.bin', changed, f'{label}: {what}'
             index += 1
+    for label, data, note in fixed_cases():  # last: the variants above keep their numbers
+        yield f'{index:05d}_{label[:60]}.bin', data, note
+        index += 1
 
 
 def main():
     rng = random.Random(SEED)
     counts = {field: [0, 0] for field in FIELDS}
     tally = {'inputs': 0, 'archive for the reference': 0, 'archive for C++': 0, 'inputs with a difference': 0,
-             'no line from the probe': 0, 'unreadable lines': 0, 'probe failures': 0, 'damaged variants': 0}
+             'no line from the probe': 0, 'unreadable lines': 0, 'probe failures': 0, 'damaged variants': 0,
+             'differences explained exactly by KD-1 (still counted as differences)': 0, 'KD-1 checks': 0, 'inputs kept': 0}
     stopped = False
     shown = 0
     linux_table, out_file = None, None
@@ -670,24 +826,54 @@ def main():
                     out_file.write(json.dumps({'file': name, 'input_sha256': digest, 'view': want}) + '\n')
                 have = want if REFERENCE_ONLY else got.get(name)
                 tally['inputs'] += 1
-                tally['damaged variants'] += 0 if note == 'base' else 1
+                tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check') else 1
                 tally['archive for the reference'] += 1 if want['is_archive'] else 0
                 tally['archive for C++'] += 1 if have and have.get('is_archive') else 0
                 if have is None:
                     tally['no line from the probe'] += 1
+                kd1_check = note == 'KD-1 check' and 'members' in want and not REFERENCE_ONLY
                 different = have is None
                 for field in FIELDS:
-                    if field not in want:
+                    if field not in want or kd1_check:
                         continue
                     counts[field][0] += 1
                     if have is None or want[field] != have.get(field):
                         counts[field][1] += 1
                         different = True
+                if kd1_check:
+                    # must differ from the reference in exactly the KD-1 way (and so must differ);
+                    # not in the field counts above
+                    with open(path, 'rb') as f:
+                        explained = kd1_explains(f.read(), want, have)
+                    tally['KD-1 checks'] += 1
+                    if explained:
+                        print(f'KD-1 CHECK ok    {name}: {explained}')
+                        different = False
+                    else:
+                        print(f'KD-1 CHECK FAIL  {name}: the C++ view is not the reference view changed by KD-1')
+                        different = True
                 if different:
                     tally['inputs with a difference'] += 1
+                    with open(path, 'rb') as f:
+                        data = f.read()
+                    explained = None if note == 'KD-1 check' else kd1_explains(data, want, have)
+                    if explained:
+                        tally['differences explained exactly by KD-1 (still counted as differences)'] += 1
                     if shown < 20:
                         shown += 1
-                        print(f'DIFF  {name} ({note})\n      reference: {show(want)}\n      C++:       {show(have)}')
+                        print(f'DIFF  {name} ({note}) sha256 {digest}\n      reference: {show(want)}\n      C++:       {show(have)}')
+                        for member, header_at, start, dictionary in zip_lzma_dictionaries(data):
+                            print(f'      lzma member {member!r}: local header at {header_at}, LZMA header at {start}, '
+                                  f'dictionary {dictionary} bytes')
+                        if explained:
+                            print(f'      KNOWN KD-1: {explained}')
+                    if KEEP_DIR and tally['inputs kept'] < KEEP_MAX:
+                        os.makedirs(KEEP_DIR, exist_ok=True)
+                        shutil.copyfile(path, os.path.join(KEEP_DIR, name))
+                        with open(os.path.join(KEEP_DIR, 'notes.jsonl'), 'a', encoding='utf-8') as f:
+                            f.write(json.dumps({'file': name, 'note': note, 'sha256': digest, 'seed': SEED,
+                                                'kd1': explained}) + '\n')
+                        tally['inputs kept'] += 1
                 os.remove(path)
             gc.collect()
 

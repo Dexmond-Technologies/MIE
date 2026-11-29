@@ -26,6 +26,10 @@ recorded FAILED with the version and not run. Its virtual environment is `venv-3
 Since 2026-11-23 the archive readers are part of it too (`engine/tests/archive_parity.py`,
 at least 200,000 damaged archives, `MIE_ARCHIVE_VARIANTS`; reviewer's conditions before gate 3,
 board B-3628); it needs `yara-python==4.5.1` because it builds the reference's own engine.
+The first 50 archives that differ are kept in `<run folder>/archive-diffs/` with `notes.jsonl`
+(file, what was done, SHA-256, seed); they are generated test archives, harmless. Each
+difference in the log carries its SHA-256, and for a zip the LZMA dictionary sizes; one that the
+known difference KD-1 explains exactly is marked `KNOWN KD-1` and still counts as a difference.
 Part 2 stops cleanly at a wall-clock deadline, `MIE_PARITY_DEADLINE_UTC` (default `02:45`, the
 next such time after the start; empty for none): no new batch is started after it, and a test
 stopped there is recorded `INCOMPLETE` with the number of damaged variants it compared
