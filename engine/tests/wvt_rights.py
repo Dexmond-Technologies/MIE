@@ -93,9 +93,17 @@ def tampered_copy(data):
     return bytes(out), at
 
 
-def run_control(probe, name, data, work):
-    """Runs one negative control in the ruled mode (B-4471 condition 1). True when shown refused,
-    False when accepted (a failure), None when not shown."""
+# A refusal counts only as a TRUST VERDICT of the expected kind (reviewer B-4475): for the unsigned
+# copy a 0x800Bxxxx code (0x800B0100 TRUST_E_NOSIGNATURE expected), for the tampered copy a
+# 0x8009xxxx signature code (0x80096010 TRUST_E_BAD_DIGEST expected). Anything else (an access or
+# availability error) shows only that the call failed: "REFUSED for another reason", NOT SHOWN.
+VERDICT_PREFIX = {'unsigned': '0x800B', 'tampered': '0x8009'}
+
+
+def run_control(probe, name, data, work, original_accepted):
+    """Runs one negative control in the ruled mode (B-4471 condition 1). True when a trust verdict of
+    the expected kind is shown in the AppContainer AND the same run showed the original accepted
+    there with an empty path; False when accepted (a failure); None when not shown."""
     path = os.path.join(work, f'control-{name}.dll')
     with open(path, 'wb') as f:
         f.write(data)
@@ -118,19 +126,29 @@ def run_control(probe, name, data, work):
             if not isinstance(child, dict):
                 print(f"CONTROL {name}: the AppContainer child gave no answer: end {record.get('end')}, exit "
                       f"{record.get('exit_code')}, detail {record.get('detail')!r}")
-    verdict = True
+    accepted_anywhere, ruled_mode_verdict = False, None
     for where in ('in this process (empty path)', 'appcontainer (empty path)'):
         answer = answers.get(where)
         if not isinstance(answer, dict):
             print(f'CONTROL {name}: {where}: NOT SHOWN (no answer)')
-            verdict = None if verdict is not False else False
             continue
-        refused = not answer.get('accepted')
-        print(f"CONTROL {name}: {where}: status {answer.get('status')} "
-              f"{'REFUSED' if refused else 'ACCEPTED: FAIL'}")
-        if not refused:
-            verdict = False
-    return verdict
+        status = str(answer.get('status'))
+        if answer.get('accepted'):
+            print(f'CONTROL {name}: {where}: status {status} ACCEPTED: FAIL')
+            accepted_anywhere = True
+            continue
+        is_verdict = status.upper().startswith(VERDICT_PREFIX[name].upper())
+        print(f"CONTROL {name}: {where}: status {status} "
+              f"{'REFUSED (trust verdict)' if is_verdict else 'REFUSED for another reason ' + status + ': NOT SHOWN'}")
+        if where.startswith('appcontainer'):
+            ruled_mode_verdict = is_verdict
+    if accepted_anywhere:
+        return False
+    if not original_accepted:
+        print(f'CONTROL {name}: NOT SHOWN: the same run did not show the original accepted in the AppContainer '
+              f'with an empty path')
+        return None
+    return True if ruled_mode_verdict else None
 
 
 def candidates():
@@ -262,16 +280,20 @@ def main():
     # Negative controls in the ruled mode: AppContainer, inherited read handle, empty path (B-4471).
     # An unsigned PE must not be accepted; a signed copy with one byte changed in the signed range must
     # be refused (TRUST_E_BAD_DIGEST 0x80096010 expected, any refusal counts).
+    container = runs.get('appcontainer', {}).get('child')
+    original_accepted = bool(isinstance(container, dict) and container.get('empty_path', {}).get('accepted'))
+    print(f"CONTROL baseline: the original in the AppContainer with an empty path: "
+          f"{'ACCEPTED' if original_accepted else 'NOT accepted in this run'}")
     tampered, at = tampered_copy(data)
-    results = {'unsigned': run_control(probe, 'unsigned', unsigned_copy(data), work)}
+    results = {'unsigned': run_control(probe, 'unsigned', unsigned_copy(data), work, original_accepted)}
     if tampered is None:
         print('CONTROL tampered: NOT SHOWN: no byte of the first section lies before the certificate table')
         results['tampered'] = None
     else:
         print(f'CONTROL tampered: byte at offset {at} (middle of the first section) changed')
-        results['tampered'] = run_control(probe, 'tampered', tampered, work)
+        results['tampered'] = run_control(probe, 'tampered', tampered, work, original_accepted)
     for name, verdict in results.items():
-        print(f"CONTROL {name}: {'PASS (refused)' if verdict else 'FAIL (accepted)' if verdict is False else 'NOT SHOWN'}")
+        print(f"CONTROL {name}: {'PASS (trust verdict in the AppContainer)' if verdict else 'FAIL (accepted)' if verdict is False else 'NOT SHOWN'}")
     shutil.rmtree(work, ignore_errors=True)
     # The measurement never fails; an ACCEPTED control does (the mode would accept what it must refuse).
     return 1 if any(v is False for v in results.values()) else 0
