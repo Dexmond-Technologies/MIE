@@ -219,6 +219,14 @@ endif()
 add_executable(mie-signature-probe src/probe/signature_probe.cpp)
 target_link_libraries(mie-signature-probe PRIVATE mie_signature mie_core nlohmann_json::nlohmann_json)
 
+if(WIN32)
+  # Test program, never installed or packaged: at which rights WinVerifyTrust still accepts a file
+  # (reviewer's term 1 for the Windows second-check helper; SIGNATURE_INTEGRATION.md section 25.1).
+  add_executable(mie-wvt-rights-probe src/probe/wvt_rights_probe.cpp)
+  target_link_libraries(mie-wvt-rights-probe PRIVATE mie_sandbox mie_core nlohmann_json::nlohmann_json
+                        wintrust crypt32 advapi32)
+endif()
+
 add_executable(mie-archive-probe src/probe/archive_probe.cpp)
 target_link_libraries(mie-archive-probe PRIVATE mie_archive mie_core nlohmann_json::nlohmann_json)
 
@@ -282,6 +290,13 @@ if(MIE_BUILD_TESTS)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_parity.py
                    $<TARGET_FILE:mie-archive-probe> ${MIE_REPO_ROOT})
   set_tests_properties(archive_parity PROPERTIES TIMEOUT 3600)
+  if(WIN32)
+    # A measurement, not a test: it prints what it measured and never fails.
+    add_test(NAME wvt_rights
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/wvt_rights.py
+                     $<TARGET_FILE:mie-wvt-rights-probe>)
+    set_tests_properties(wvt_rights PROPERTIES TIMEOUT 900)
+  endif()
   if(MIE_WITH_RULES)
     # Gate 2: parity set S through the whole C++ engine, compared with the Python reference.
     add_test(NAME worker_cases

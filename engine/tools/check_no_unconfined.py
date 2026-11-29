@@ -16,6 +16,8 @@ ENGINE = os.path.dirname(HERE)
 ALLOWED = {
     os.path.join('src', 'sandbox', 'testparent.cpp'): 'test parent of the confinement cases',
     os.path.join('src', 'worker', 'worker_run.cpp'): 'mie-worker-run, the test runner (its --unconfined switch)',
+    os.path.join('src', 'probe', 'wvt_rights_probe.cpp'):
+        'mie-wvt-rights-probe, the WinVerifyTrust rights measurement (Windows only; its "user" way)',
 }
 # A member written through an object: `x.confine = ...`, `x->confine = ...`, or a designated
 # initialiser `.confine = ...`. (A positional brace initialiser of RunOptions would not be seen:
