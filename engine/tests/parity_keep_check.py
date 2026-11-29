@@ -48,8 +48,13 @@ def main():
         lines = [line for line in text.splitlines() if line.startswith('DIFFERING INPUT ')]
         check(len(lines) == 4 and all(hashlib.sha256(d).hexdigest() in line for line, (_, d) in zip(lines, inputs)),
               'one log line per input, with its SHA-256')
-        check('check: 4 differing inputs' in text and '2 kept' in text and '2 not kept' in text,
+        check('check: 4 inputs listed (difference: 4)' in text and '2 kept' in text and '2 not kept' in text,
               'the summary gives the counts')
+        check(all(n['why'] == 'difference' for n in notes), 'why: difference by default')
+        check(parity_keep.batch_problem(1, 0) == 'batch with a probe failure'
+              and parity_keep.batch_problem(0, 2) == 'unreadable lines'
+              and parity_keep.batch_problem(-11, 1) == 'batch with a probe failure; unreadable lines'
+              and parity_keep.batch_problem(0, 0) == '', 'batch_problem names a probe failure and unreadable lines')
 
         os.environ.pop('MIE_PARITY_KEEP_MAX_BYTES')
         bare = parity_keep.Keeper('check', '', 7)

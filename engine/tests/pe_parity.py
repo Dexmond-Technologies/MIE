@@ -639,7 +639,8 @@ def main():
     rng = random.Random(SEED)
     counts, shown = {}, [0]
     keeper = parity_keep.Keeper('pe_parity', KEEP_DIR, SEED)
-    tally = {'bases': 0, 'variants': 0, 'both': 0, 'lines': 0, 'unreadable': 0, 'ordinal_named': 0}
+    tally = {'bases': 0, 'variants': 0, 'both': 0, 'lines': 0, 'unreadable': 0, 'ordinal_named': 0,
+             'files with a difference': 0}
     stopped = False
     with tempfile.TemporaryDirectory(prefix='mie-pe-') as tmp:
         bases = base_files(tmp)
@@ -658,6 +659,9 @@ def main():
                 print(f'FAIL  the probe ended with exit code {code} on a batch starting at {batch[0][1]}')
                 counts['probe exit code'] = [counts.get('probe exit code', [0, 0])[0] + 1,
                                              counts.get('probe exit code', [0, 0])[1] + 1]
+            # every input of a batch the probe failed on, or with unreadable lines, is listed and
+            # kept: one of them may be what broke the probe (r-01, B-4454 K-1)
+            batch_problem = parity_keep.batch_problem(code, unreadable)
             for kind, name, data in batch:
                 tally['bases' if kind == 'base' else 'variants'] += 1
                 want = reference_view(os.path.join(case_dir, name))
@@ -668,11 +672,15 @@ def main():
                            for s in lib['symbols']):
                         tally['ordinal_named'] += 1
                 if compare(name, want, have, counts, shown):
-                    keeper.keep(name, data, kind)
+                    tally['files with a difference'] += 1
+                    keeper.keep(name, data, kind, why=parity_keep.why('difference', batch_problem))
+                elif batch_problem:
+                    keeper.keep(name, data, kind, why=batch_problem)
     keeper.summary()
     print(f"probe: {tally['lines']} lines read, {tally['unreadable']} unreadable")
     print(f"{tally['bases']} base files, {tally['variants']} damaged variants, {tally['both']} parse on both sides")
     print(f"files where pefile names an import by ordinal from its tables: {tally['ordinal_named']}")
+    print(f"files with a difference: {tally['files with a difference']}")
     total_different = 0
     for field in sorted(counts):
         compared, different = counts[field]

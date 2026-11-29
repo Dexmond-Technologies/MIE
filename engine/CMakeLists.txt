@@ -294,6 +294,13 @@ if(MIE_BUILD_TESTS)
   add_test(NAME parity_keep
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_keep_check.py)
   set_tests_properties(parity_keep PROPERTIES TIMEOUT 120)
+  # the three parity tests really list and keep, against a stub probe that answers wrongly
+  # (reviewer r-01, B-4454 K-2); Linux only (the stub is a script; the archive view is Linux's)
+  if(NOT WIN32)
+    add_test(NAME parity_keep_wiring
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_keep_wiring.py ${MIE_REPO_ROOT})
+    set_tests_properties(parity_keep_wiring PROPERTIES TIMEOUT 3600)
+  endif()
   if(WIN32)
     # A measurement, not a test: it prints what it measured and never fails.
     add_test(NAME wvt_rights

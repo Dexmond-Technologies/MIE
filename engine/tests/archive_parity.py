@@ -921,12 +921,18 @@ def main():
             if code != 0:
                 tally['probe failures'] += 1
                 print(f'FAIL  the probe ended with exit code {code} on the batch starting at {batch[0][0]}')
+            # every input of a batch the probe failed on, or with unreadable lines, is listed and
+            # kept: one of them may be what broke the probe (r-01, B-4454 K-1)
+            batch_problem = parity_keep.batch_problem(code, unreadable)
             for name, note, digest in batch:
                 path = os.path.join(case_dir, name)
                 if linux_table is not None:
                     entry = linux_table.get(name)
                     if entry is None or entry['input_sha256'] != digest:
                         tally['inputs whose bytes differ between the systems (not compared)'] += 1
+                        if batch_problem:
+                            with open(path, 'rb') as f:
+                                keeper.keep(name, f.read(), note, why=batch_problem)
                         os.remove(path)
                         continue
                     want = entry['view']
@@ -984,8 +990,12 @@ def main():
                         for member, header_at, start, dictionary in zip_lzma_dictionaries(data):
                             print(f'      lzma member {member!r}: local header at {header_at}, LZMA header at {start}, '
                                   f'dictionary {dictionary} bytes')
-                    keeper.keep(name, data, note, kd1=explained)
-                    tally['inputs kept'] = keeper.kept
+                    keeper.keep(name, data, note, why=parity_keep.why('known KD-1' if explained else 'difference', batch_problem),
+                                kd1=explained)
+                elif batch_problem:
+                    with open(path, 'rb') as f:
+                        keeper.keep(name, f.read(), note, why=batch_problem)
+                tally['inputs kept'] = keeper.kept
                 os.remove(path)
             gc.collect()
 

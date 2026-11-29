@@ -183,6 +183,9 @@ def main():
             if code != 0:
                 probe_failures += 1
                 print(f'FAIL  the probe ended with exit code {code} on a batch starting at {batch[0][1]}')
+            # every input of a batch the probe failed on, or with unreadable lines, is listed and
+            # kept: one of them may be what broke the probe (r-01, B-4454 K-1)
+            batch_problem = pe_parity.parity_keep.batch_problem(code, unreadable)
             for kind, name, data in batch:
                 variants_built += 1 if kind == 'variant' else 0
                 want = reference_view(os.path.join(case_dir, name), data)
@@ -192,9 +195,13 @@ def main():
                     key = ('neither' if want is None and not cpp_parsed else
                            'C++ only' if want is None else 'reference only')
                     tally[key] += 1
+                    if batch_problem:
+                        keeper.keep(name, data, kind, why=batch_problem)
                     continue
                 if 'raises' in want:
                     tally['reference method raised'] += 1
+                    if batch_problem:
+                        keeper.keep(name, data, kind, why=batch_problem)
                     continue
                 tally['both'] += 1
                 have = normalise(have)
@@ -226,7 +233,9 @@ def main():
                                       f'C++ {head_have.get(field)!r}')
                 if different:
                     tally['files with any difference'] += 1
-                    keeper.keep(name, data, kind)
+                    keeper.keep(name, data, kind, why=pe_parity.parity_keep.why('difference', batch_problem))
+                elif batch_problem:
+                    keeper.keep(name, data, kind, why=batch_problem)
 
     keeper.summary()
     print(f'probe: {lines_read} lines read, {unreadable_lines} unreadable')
