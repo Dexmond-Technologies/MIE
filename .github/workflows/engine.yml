@@ -33,6 +33,10 @@ on:
         description: "Damaged archives for that re-run"
         type: string
         default: "200000"
+      variant_numbers:
+        description: "With archive_seed: regenerate these input numbers (space separated) with 4cb5f6a's generator, hash them and compare them; empty: no"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -146,6 +150,27 @@ jobs:
           grep -E '^(archive_parity|[a-z_]+: compared|inputs|differences explained|KD-1 checks)' archive-seed.log
           echo "exit code $code"
           exit $code
+      # Named inputs of a seed REGENERATED (not node4's original bytes) with the generator of
+      # 4cb5f6a, hashed, and run through this commit's engine and the 3.12.16 reference (reviewer
+      # r-01, item 15, B-4448 and its 3(c) terms). Manual runs only.
+      - name: Regenerate, hash and compare named archive inputs (manual run)
+        if: ${{ always() && runner.os == 'Linux' && inputs.archive_seed != '' && inputs.variant_numbers != '' }}
+        shell: bash
+        env:
+          SEED: ${{ inputs.archive_seed }}
+          VARIANTS: ${{ inputs.archive_variants }}
+          NUMBERS: ${{ inputs.variant_numbers }}
+          GENERATOR_COMMIT: 4cb5f6a8b17b48e731bc138a31b7394091d4e0ca
+        run: |
+          case "$SEED $VARIANTS $NUMBERS" in *[!0-9\ ]*) echo "seed, variants and numbers must be digits"; exit 2 ;; esac
+          git fetch --no-tags --depth=1 origin "$GENERATOR_COMMIT"
+          generator="$RUNNER_TEMP/archive_parity_4cb5f6a.py"
+          git show "$GENERATOR_COMMIT:engine/tests/archive_parity.py" > "$generator"
+          echo "this commit: $(git rev-parse HEAD); generator from $GENERATOR_COMMIT"
+          sha256sum "$generator" engine/tests/archive_parity.py engine/tools/parity/make_set_s.py
+          # shellcheck disable=SC2086 # the numbers are split on purpose (digits only, checked above)
+          python3 engine/tools/variant_hash.py --compare build/mie-archive-probe "$generator" "$GITHUB_WORKSPACE" \
+            "$SEED" "$VARIANTS" $NUMBERS
       # The differing inputs of that re-run (generated test archives, harmless), to classify them.
       - name: Keep the differing inputs of the seed re-run
         if: ${{ failure() && runner.os == 'Linux' && inputs.archive_seed != '' }}
