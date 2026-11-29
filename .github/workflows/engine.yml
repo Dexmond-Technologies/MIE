@@ -37,6 +37,10 @@ on:
         description: "With archive_seed: regenerate these input numbers (space separated) with 4cb5f6a's generator, hash them and compare them; empty: no"
         type: string
         default: ""
+      windows:
+        description: "Also run build-test on Windows (a manual run is Linux only unless this is set)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +67,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # A push builds both. A manual run builds Linux only unless its "windows" input is set, so
+        # a dispatch for a Linux-only check (such as the regeneration step) starts no Windows job.
+        os: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.windows) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
