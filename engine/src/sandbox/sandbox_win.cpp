@@ -1232,9 +1232,22 @@ static ChildResult run_or_start(const std::filesystem::path& program, const std:
 // the pipe to the worker is put in no-wait mode. UNSURE (not run): the exact behaviour of a
 // no-wait write on an anonymous pipe; the code treats "nothing written" as "try again".
 
+// M-13b (reviewer r-01, 2026-11-29): a worker writes these bytes, exactly, as the first bytes
+// of its standard output once its own stage-1 check has passed (enter_confinement_stage1). The
+// parent keeps it in state Starting, and hands over no file, until all of them have arrived;
+// any other first bytes mean a refused worker, which is ended. A worker that has not reported
+// within kStage1ReportSeconds is ended and never given a file. The report is taken out of the
+// output: take_output() and ChildResult::output never contain it.
+constexpr char kStage1Report[] = "mie-stage1-ok/1\n";
+constexpr std::size_t kStage1ReportSize = sizeof kStage1Report - 1;
+constexpr int kStage1ReportSeconds = 30;
+
 struct WaitingChild::Impl {
     StartedChild child;
     WaitingState state = WaitingState::Ended;
+    bool expect_report = false;  // confined: the stage-1 report must come first
+    std::string report;          // the report's bytes received so far
+    bool report_bad = false;     // the first bytes were not the report
     std::string failure;
     bool confine = true;
     bool finished = false;  // the process is gone and every handle closed
@@ -1296,6 +1309,22 @@ void pump(WaitingChild::Impl& c) {
     }
     read_available(c.child.out, [&](const char* data, DWORD size) {
         c.out_received += size;
+        if (c.expect_report && !c.report_bad && c.report.size() < kStage1ReportSize) {
+            const std::size_t part = std::min<std::size_t>(size, kStage1ReportSize - c.report.size());
+            c.report.append(data, part);
+            if (std::memcmp(c.report.data(), kStage1Report, c.report.size()) != 0) {
+                c.report_bad = true;  // not the report: a refused worker (update_state ends it)
+                return;
+            }
+            data += part;
+            size -= static_cast<DWORD>(part);
+            if (size == 0) {
+                return;
+            }
+        }
+        if (c.report_bad) {
+            return;
+        }
         const std::size_t room = c.output_total < c.max_output ? c.max_output - c.output_total : 0;
         const std::size_t take = size < room ? size : room;
         c.output.append(data, take);
@@ -1390,6 +1419,29 @@ Retired retire_profile(WaitingChild::Impl& c) {
 }
 
 void update_state(WaitingChild::Impl& c) {
+    if (c.state == WaitingState::Starting) {
+        const double age = std::chrono::duration<double>(std::chrono::steady_clock::now() - c.started).count();
+        std::string why;
+        if (c.report_bad) {
+            why = "the worker's first output was not its stage-1 report: refused, never given a file";
+        } else if (c.report.size() == kStage1ReportSize) {
+            c.state = WaitingState::Waiting;
+        } else if (c.ended || c.killed_output) {
+            why = "the worker ended before its stage-1 report";
+        } else if (age > static_cast<double>(kStage1ReportSeconds)) {
+            why = "no stage-1 report within " + std::to_string(kStage1ReportSeconds) +
+                  " seconds: ended, never given a file";
+        }
+        if (!why.empty()) {
+            finish_child(c);
+            c.failure = why + " (exit code " + hex_code(c.exit_code) + ")";
+            if (!c.error_text.empty()) {
+                c.failure += "; standard error: " + c.error_text;
+            }
+            c.state = WaitingState::Ended;
+            return;
+        }
+    }
     if (c.state == WaitingState::Waiting && (c.ended || c.killed_output)) {
         finish_child(c);
         c.failure = (c.killed_output ? std::string("ended by the parent: more output than allowed while waiting")
@@ -1440,7 +1492,7 @@ bool write_to_worker(WaitingChild::Impl& c, const void* data, std::size_t size, 
 
 const char* state_in_words(WaitingState state) {
     switch (state) {
-        case WaitingState::Starting: return "the worker has not yet started";
+        case WaitingState::Starting: return "the worker has not yet reported stage 1 of its confinement";
         case WaitingState::Waiting: return "the worker waits";
         case WaitingState::HandedOver: return "this worker was already given its one file";
         case WaitingState::Ended: return "the worker has ended";
@@ -1492,9 +1544,11 @@ std::unique_ptr<WaitingChild> start_waiting(const std::filesystem::path& program
         impl->failure = win_error("the pipe to the worker could not be put in no-wait mode", code);
         return std::make_unique<WaitingChild>(std::move(impl));
     }
-    // The confinement was applied by this process when it created the worker: there is no
-    // "stage 1" to wait for on Windows.
-    impl->state = WaitingState::Waiting;
+    // The confinement was applied by this process when it created the worker. The worker
+    // still checks it itself (enter_confinement_stage1) and reports; no file before that
+    // report (M-13b). Unconfined (tests): no report, at once Waiting, as on Linux.
+    impl->expect_report = impl->confine;
+    impl->state = impl->confine ? WaitingState::Starting : WaitingState::Waiting;
     return std::make_unique<WaitingChild>(std::move(impl));
 }
 
@@ -1875,7 +1929,23 @@ using QueryObjectFunction = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
 }  // namespace
 
 bool enter_confinement_stage1(std::string& what_applied, std::string& error) {
-    return enter_confinement(what_applied, error);
+    if (!enter_confinement(what_applied, error)) {
+        return false;  // no report: the parent never hands this worker a file
+    }
+    // M-13b: the fixed report, the first bytes on standard output (written before any other
+    // output of the program, unbuffered).
+    const HANDLE out = ::GetStdHandle(STD_OUTPUT_HANDLE);
+    std::size_t done = 0;
+    while (done < kStage1ReportSize) {
+        DWORD written = 0;
+        if (!::WriteFile(out, kStage1Report + done, static_cast<DWORD>(kStage1ReportSize - done), &written, nullptr) ||
+            written == 0) {
+            error = win_error("the stage-1 report could not be written", ::GetLastError());
+            return false;
+        }
+        done += written;
+    }
+    return true;
 }
 
 std::unique_ptr<io::File> receive_file_and_seal(std::vector<std::uint8_t>& job, std::string& what_applied) {

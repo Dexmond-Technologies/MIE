@@ -722,6 +722,33 @@ def run_cases(parent, child, shipped_child, windows, linux, work):
                    "discarded (Linux)", "Linux only: on Windows the parent applies the whole confinement when "
                    "it creates the worker; there is no later report to miss")
 
+        # M-13b (r-01, 2026-11-29), Windows: the stage-1 report must be exactly the fixed bytes,
+        # and must come within 30 s; otherwise the worker is ended and never handed a file.
+        def bad_report():
+            result, inner = run_parent(parent, child, waiting, ["bad-report"])
+            text = result.get("failure_text") or ""
+            good = result.get("hand_over_ok") is False and result.get("end") == "start_failed" \
+                and "not its stage-1 report" in text
+            return ("PASS" if good else "FAIL"), "tried: a worker whose first output differs from the stage-1 " \
+                "report in one character; the parent's record: %r; %s" % (text, brief(result, inner))
+
+        def silent_start():
+            result, inner = run_parent(parent, child, waiting + ["--delay-hand-over", "35"], ["silent-start"],
+                                       wall="120")
+            text = result.get("failure_text") or ""
+            good = result.get("hand_over_ok") is False and result.get("end") == "start_failed" \
+                and "no stage-1 report within 30 seconds" in text
+            return ("PASS" if good else "FAIL"), "tried: a worker that does not report stage 1 for 60 s, a " \
+                "hand-over tried after 45 s; the parent's record: %r; %s" % (text, brief(result, inner))
+        for name, function in ((W + "M-13b: a first output that is not the exact stage-1 report ends the worker "
+                                "unused (Windows)", bad_report),
+                               (W + "M-13b: no stage-1 report within 30 s ends the worker unused (Windows)",
+                                silent_start)):
+            if linux:
+                record("NOT RUN", name, "Windows only: on Linux stage 1 is reported on the status pipe")
+            else:
+                case(name, function)
+
         def ended_unused():
             result, inner = run_parent(parent, child, waiting + ["--end-unused"], ["whoami"])
             good = result.get("state_after_end") == "ended" and result.get("hand_over_ok") is False \
@@ -791,19 +818,32 @@ def run_cases(parent, child, shipped_child, windows, linux, work):
             if "WEAKER" not in hooked.get("confinement", "") + hooked.get("confinement_at_start", ""):
                 return "FAIL", "the control (test-build worker with the switches) did not run WEAKER, so " \
                     "nothing is shown: " + brief(hooked, hooked_inner)
-            result, inner = run_parent(parent, shipped_child, waiting + ["--break", "--allow-weaker"], ["whoami"])
-            inner = inner or {}
+            # M-13b (r-01, 2026-11-29): 20 times, and once more with a worker that is slow to
+            # refuse (it waits 1.5 s before stage 1); every one must pass, so that a pass does not
+            # depend on which comes first, the worker's refusal or the hand-over.
+            runs = [["whoami"]] * 20 + [["slow-start"]]
+            failed, last = [], ""
+            for number, action in enumerate(runs, 1):
+                result, inner = run_parent(parent, shipped_child, waiting + ["--break", "--allow-weaker"], action)
+                inner = inner or {}
+                if linux:
+                    good = result.get("end") == "exited" and "WEAKER" not in result.get("confinement", "") \
+                        and "seccomp=2" in inner.get("self", "")
+                else:
+                    good = result.get("end") == "start_failed" and result.get("hand_over_ok") is False \
+                        and "self" not in inner
+                last = brief(result, inner)
+                if not good:
+                    failed.append("run %d (%s): %s" % (number, action[0], last))
             if linux:
-                good = result.get("end") == "exited" and "WEAKER" not in result.get("confinement", "") \
-                    and "seccomp=2" in inner.get("self", "")
                 expected = "the worker applies stage 1 and the seal in full (seccomp=2, no WEAKER text)"
             else:
-                good = result.get("end") == "start_failed" and result.get("hand_over_ok") is False \
-                    and "self" not in inner
                 expected = "the worker, started outside a container, refuses at stage 1 and is given no file"
-            return ("PASS" if good else "FAIL"), "tried: the waiting shape with %s and the test switches in its " \
-                "environment; control: the test-build worker ran WEAKER; expected: %s; %s" % (
-                    os.path.basename(shipped_child), expected, brief(result, inner))
+            return ("FAIL" if failed else "PASS"), "tried: the waiting shape with %s and the test switches in its " \
+                "environment, %d runs (20 plain, 1 slow to refuse); control: the test-build worker ran WEAKER; " \
+                "expected each time: %s; %s" % (
+                    os.path.basename(shipped_child), len(runs), expected,
+                    ("failed: " + " | ".join(failed)) if failed else "all passed; the last: " + last)
         if shipped_child:
             case(W_SHIPPED, waiting_shipped)
         else:

@@ -10,6 +10,8 @@
 #include "mie/io.hpp"
 #include "mie/sandbox.hpp"
 
+#include <thread>
+#include <chrono>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -636,6 +638,25 @@ int main(int argc, char** argv) {
 #else
         before.number("pid", static_cast<long long>(::getpid()));
 #endif
+        if (action == "slow-start") {
+            // Tests (M-13b): THIS program, not the library, waits before stage 1, so that a worker
+            // that refuses there is slow to refuse; then it is "whoami".
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            action = "whoami";
+        }
+        if (action == "bad-report") {
+            // Tests (M-13b, Windows): first bytes on standard output that are NOT the stage-1
+            // report (one character different); the parent must end this worker unused.
+            std::fputs("mie-stage1-ok/2\n", stdout);
+            std::fflush(stdout);
+            action = "whoami";
+        }
+        if (action == "silent-start") {
+            // Tests (M-13b, Windows): no stage-1 report for 60 s; the parent must end this worker
+            // after its 30 s and never hand it a file.
+            std::this_thread::sleep_for(std::chrono::seconds(60));
+            action = "whoami";
+        }
         if (confine) {
             std::string what;
             std::string error;

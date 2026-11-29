@@ -193,9 +193,13 @@ bool sanitizer_build();
 //   seal:    wait on the channel for one message carrying exactly one descriptor; check it
 //            (regular file, opened read-only); close the channel; install the system-call
 //            filter; report on the status pipe; only then is the file given to the caller.
-// Windows: the worker is in its AppContainer from its first instruction, as before. The
-//   parent duplicates the file's handle into the worker, read-only and not inheritable, and
-//   sends the handle's value in the job message on the worker's standard input.
+// Windows: the worker is in its AppContainer from its first instruction, as before. It
+//   checks that itself at stage 1 and then writes a fixed stage-1 report as the first bytes
+//   of its standard output (M-13b, reviewer r-01, 2026-11-29); the parent hands over no file
+//   before the whole report has arrived, ends a worker whose first bytes are anything else,
+//   and ends one that has not reported within 30 seconds. The parent then duplicates the
+//   file's handle into the worker, read-only and not inheritable, and sends the handle's value
+//   in the job message on the worker's standard input.
 //
 // No thread is used by any function below; the caller may poll.
 
@@ -218,8 +222,8 @@ struct WaitingOptions {
 };
 
 enum class WaitingState {
-    Starting,    // created; the worker has not yet reported stage 1 (Linux)
-    Waiting,     // stage 1 reported (Linux) / created in its container (Windows): may be handed a file
+    Starting,    // created; the worker has not yet reported stage 1
+    Waiting,     // stage 1 reported: may be handed a file
     HandedOver,  // it was given its one file; collect() is the next call
     Ended,       // it ended, or was ended, without being used; failure() says why
 };
@@ -303,7 +307,8 @@ std::string worker_folder(const WaitingChild& child);
 
 // First thing in main(). Linux: no-new-privileges, not dumpable, Landlock; reports "stage 1"
 // to the parent. Windows: checks that the process runs in its container, as
-// enter_confinement() does. False with `error`: the worker must exit at once.
+// enter_confinement() does, then writes the stage-1 report on standard output (nothing may be
+// written there before). False with `error`: the worker must exit at once.
 bool enter_confinement_stage1(std::string& what_applied, std::string& error);
 
 // Blocks until the parent hands over the file, then seals (Linux: installs the system-call
