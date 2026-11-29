@@ -955,7 +955,7 @@ def main():
                         with open(path, 'rb') as f:
                             explained = kd1_explains(f.read(), want, have)
                     else:
-                        explained = kd4_explains(name[6:-4], want, have)
+                        explained = kd4_explains(name.split('_', 1)[1][:-4], want, have)  # '<number>_<label>.bin'
                     tally[f'{kd} checks'] += 1
                     if explained:
                         print(f'{kd} CHECK ok    {name}: {explained}')
