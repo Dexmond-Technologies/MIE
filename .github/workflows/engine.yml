@@ -25,6 +25,14 @@ on:
         description: "Seconds of fuzzing per target (3600 = one hour)"
         type: string
         default: "60"
+      archive_seed:
+        description: "Re-run archive_parity with this seed (e.g. a nightly's), Linux, Python 3.12.16; empty: no"
+        type: string
+        default: ""
+      archive_variants:
+        description: "Damaged archives for that re-run"
+        type: string
+        default: "200000"
 
 permissions:
   contents: read
@@ -121,6 +129,22 @@ jobs:
           MIE_SET_S_REFERENCE: ${{ runner.temp }}/set-s-reference
           MIE_ARCHIVE_REFERENCE_IN: ${{ runner.temp }}/set-s-reference/archive.reference.jsonl
         run: ctest --test-dir build -C Release --verbose --timeout 3600
+      # A nightly's archive_parity seed re-run here on Python 3.12.16 (manual runs only), to tell a
+      # difference of the readers from a difference of node4's Python.
+      - name: archive_parity with a given seed (manual run)
+        if: ${{ runner.os == 'Linux' && inputs.archive_seed != '' }}
+        shell: bash
+        env:
+          MIE_ARCHIVE_SEED: ${{ inputs.archive_seed }}
+          MIE_ARCHIVE_VARIANTS: ${{ inputs.archive_variants }}
+        run: |
+          python3 --version
+          code=0
+          python3 engine/tests/archive_parity.py build/mie-archive-probe "$GITHUB_WORKSPACE" > archive-seed.log 2>&1 || code=$?
+          grep -E -A2 '^(seed|DIFF)' archive-seed.log | head -80
+          grep -E '^(archive_parity|[a-z_]+: compared|inputs)' archive-seed.log
+          echo "exit code $code"
+          exit $code
       # The nightly's wall-clock deadline: with a deadline already passed, each parity test must stop
       # before its first batch, say so, and end with exit code 3 (what the nightly records INCOMPLETE).
       - name: Parity tests stop cleanly at a deadline

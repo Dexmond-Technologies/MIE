@@ -18,6 +18,11 @@ executables). Planned with the engine: the archive reader.
 
 ## Second part of the night: parity on 200,000 damaged executables and archives
 
+The reference side must run on Python 3.12.16 (the archive readers copy CPython 3.12.16): set
+`MIE_PARITY_PYTHON` to a 3.12.16 interpreter (for example `uv python install 3.12.16` and
+`MIE_PARITY_PYTHON=$(uv python find 3.12.16)`); with any other version the parity part is
+recorded FAILED with the version and not run. Its virtual environment is `venv-3.12.16/`.
+
 Since 2026-11-23 the archive readers are part of it too (`engine/tests/archive_parity.py`,
 at least 200,000 damaged archives, `MIE_ARCHIVE_VARIANTS`; reviewer's conditions before gate 3,
 board B-3628); it needs `yara-python==4.5.1` because it builds the reference's own engine.

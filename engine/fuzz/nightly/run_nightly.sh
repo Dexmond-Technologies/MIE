@@ -208,13 +208,30 @@ done
 # virtual environment under the work folder, created once; creating it needs network access
 # to the Python package index. yara-python 4.5.1 is installed too when it can be (the two
 # tests below do not use it; a failure to install it is written to the log and is not fatal).
+# The reference side must be Python 3.12.16 (reviewer's ruling; the archive readers copy CPython
+# 3.12.16's zipfile and tarfile, and other 3.x versions answer differently on some damaged
+# archives). MIE_PARITY_PYTHON names that interpreter (e.g. from `uv python find 3.12.16`);
+# with any other version the parity part is recorded FAILED with the version, never run on it.
+PARITY_PYTHON="${MIE_PARITY_PYTHON:-python3}"
 if [ -n "$PARITY_TESTS" ]; then
-    VENV="$WORK/venv"
+    VENV="$WORK/venv-3.12.16"
     BUILD_ENGINE="$WORK/build-engine"
     parity_ready=1
+    parity_version="$("$PARITY_PYTHON" -c 'import platform; print(platform.python_version())' 2>/dev/null || echo none)"
+    if [ "$parity_version" != "3.12.16" ]; then
+        overall=1
+        echo "Python for the parity part: $PARITY_PYTHON is $parity_version; 3.12.16 is required (MIE_PARITY_PYTHON)" \
+            >"$RUN_DIR/parity-build.log"
+        for test in $PARITY_TESTS; do
+            record "$test" "FAILED" "" "$RUN_DIR/parity-build.log" "Python $parity_version, not 3.12.16: the parity part was not run (set MIE_PARITY_PYTHON)" parity
+        done
+        PARITY_TESTS=""
+    fi
+fi
+if [ -n "$PARITY_TESTS" ]; then
     (
         if [ ! -x "$VENV/bin/python" ]; then
-            python3 -m venv "$VENV" || exit 1
+            "$PARITY_PYTHON" -m venv "$VENV" || exit 1
         fi
         "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check "pefile==2024.8.26" || exit 1
         rm -f "$RUN_DIR/no-yara"
