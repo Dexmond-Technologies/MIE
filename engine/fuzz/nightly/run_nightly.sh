@@ -292,6 +292,9 @@ if [ -n "$PARITY_TESTS" ]; then
             # The count of damaged variants actually compared (every test prints this line).
             variants="$(sed -n "s/^$test: compared \([0-9][0-9]*\) damaged variants.*/\1/p" "$log" | tail -1)"
             last="$(grep -E "^$test: [0-9]+ differences" "$log" | tail -1)"
+            # archive_parity: the known KD-1 differences that do not fail (r-01, 2026-11-29), always in the record
+            known="$(grep -E "^$test: [0-9]+ known KD-1 differences" "$log" | tail -1)"
+            [ -n "$known" ] && last="$last; $known"
             if [ "$code" = "0" ] && [ -n "$variants" ] && [ "$variants" -ge "$PARITY_TOTAL" ]; then
                 record "$test" "PASS" "$variants" "$log" "seed $PARITY_SEED; $last" parity
             elif [ "$code" = "3" ]; then

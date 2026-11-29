@@ -142,7 +142,7 @@ jobs:
           python3 --version
           code=0
           python3 engine/tests/archive_parity.py build/mie-archive-probe "$GITHUB_WORKSPACE" > archive-seed.log 2>&1 || code=$?
-          grep -E -A5 '^(seed|base |DIFF|KD-1 CHECK)' archive-seed.log | grep -v -E '^--$' | head -160
+          grep -E -A5 '^(seed|base |DIFF|KD-1 CHECK|KNOWN KD-1)' archive-seed.log | grep -v -E '^--$' | head -160
           grep -E '^(archive_parity|[a-z_]+: compared|inputs|differences explained|KD-1 checks)' archive-seed.log
           echo "exit code $code"
           exit $code

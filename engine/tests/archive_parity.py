@@ -39,8 +39,11 @@ the KD-1 way (see kd1_explains); one that does not is a difference. They come la
 numbers and contents of the variants of a seed stay what they were.
 
 Every difference is printed with the input's SHA-256, and for a zip with the dictionary size of
-each lzma member. A difference that KD-1 explains exactly is also printed as "KNOWN KD-1"; it is
-STILL counted as a difference (the reviewer decides whether it may pass).
+each lzma member. A difference that kd1_explains proves to be exactly KD-1 (member, dictionary,
+the reason and its position as the reference's code gives it, the C++ result not complete) is
+printed as "KNOWN KD-1" with the input's SHA-256 and the dictionary size, and does not fail the
+test (reviewer r-01's ruling of 2026-11-29); their number is printed at the end, also when 0.
+Every other difference fails. No other known difference is treated this way.
 
 Settings (environment):
   MIE_ARCHIVE_SEED       seed of the generator (default 20261123)
@@ -561,48 +564,102 @@ def zip_lzma_dictionaries(data):
 
 
 MEMBER_FAILED = re.compile(rb'member extraction failed: (.*) \(([A-Za-z_]+)\)', re.S)
+MEMBER_SKIPPED = re.compile(rb'(?:member over size limit: |unsafe member path: )(.*)', re.S)
+REFERENCE_MAX_MEMBERS = 200  # dexmond_mie/core.py:52 MAX_ARCHIVE_MEMBERS; _extract_zip walks infolist()[:200]
+
+
+def lzma_dictionary_at(data, header_at):
+    """(offset of the 4-byte LZMA header, dictionary size) of the member whose local header is at
+    header_at, read as ZipFile.open and zipfile.LZMADecompressor read them (name and extra
+    lengths from the local header); (None, None) when that cannot be read."""
+    if header_at < 0 or header_at + 30 > len(data) or data[header_at:header_at + 4] != b'PK\x03\x04':
+        return None, None
+    name_length, extra_length = struct.unpack_from('<HH', data, header_at + 26)
+    start = header_at + 30 + name_length + extra_length
+    if start + 4 > len(data):
+        return start, None
+    psize = struct.unpack_from('<H', data, start + 2)[0]
+    try:
+        return start, lzma._decode_filter_properties(lzma.FILTER_LZMA1, data[start + 4:start + 4 + psize])['dict_size']
+    except (lzma.LZMAError, ValueError, KeyError):
+        return start, None
 
 
 def kd1_explains(data, want, have):
     """A sentence when the C++ view is EXACTLY the reference's view changed by KD-1, else None.
-    KD-1: a zip lzma member whose dictionary is above the limit fails with HardCeiling. So: the
-    C++ reasons name members, each with "(HardCeiling)", that have a local header of method 14
-    whose dictionary (read here, independently of both readers) is above the limit; in the
-    reference's view each such member is either extracted (its entry is then removed and the
-    C++ reason put at the C++ position) or failed with another error type (that reason then gets
-    "HardCeiling"); after that every field must be equal. Not checked: whether the reference
-    would have placed the reason at the same position."""
+
+    KD-1: a zip lzma member whose dictionary is above the limit fails with "HardCeiling". The
+    member order is the reference's: _extract_zip (dexmond_mie/core.py:656-684) walks
+    zipfile's infolist()[:200]; this function opens the same bytes with zipfile to get it. For
+    each C++ reason "member extraction failed: N (HardCeiling)":
+      - N occurs once in that order, its method is 14, and its dictionary, read here from the
+        local header at its header offset, is above the limit;
+      - in the reference's view N was either failed with another error type (that reason's type
+        becomes HardCeiling, same position), or extracted: its entry is removed and the reason is
+        inserted at the position the reference's code gives it. That code appends, in this
+        order, the coverage reasons and "more than 200 members" before the loop, then each
+        member's reason at its turn; so the position is the number of reasons from before the
+        loop plus those of members that come before N;
+      - a reference reason "archive could not be read" (raised out of the loop) is not
+        explained here.
+    After that is_archive, members, reasons and complete must all be equal, and the C++ result
+    must be not complete. Anything else: None (the difference fails)."""
     if not have or 'members' not in want or want.get('is_archive') != have.get('is_archive'):
         return None
-    over = {}
-    for name, _, start, dictionary in zip_lzma_dictionaries(data):
-        if dictionary is not None and dictionary > LZMA_LIMIT:
-            over[name] = (start, dictionary)
-    if not over:
+    if have.get('complete') is not False:
         return None
-    have_reasons = [bytes.fromhex(r) for r in have.get('reasons_hex', [])]
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            infos = zf.infolist()[:REFERENCE_MAX_MEMBERS]
+    except Exception:  # noqa: BLE001 - not openable: not explained
+        return None
+    order = [info.filename.encode('utf-8', 'surrogateescape') for info in infos]
     reasons = [bytes.fromhex(r) for r in want.get('reasons_hex', [])]
     members = list(want.get('members', []))
+
+    def owner(reason):  # the member a reference reason belongs to; None = from before the loop
+        match = MEMBER_FAILED.fullmatch(reason) or MEMBER_SKIPPED.fullmatch(reason)
+        if match:
+            return match.group(1)
+        if reason == b'member/byte budget exhausted':
+            return b'\x00budget'  # the loop stops there: after every member that was taken
+        if reason.startswith(b'archive could not be read'):
+            raise LookupError
+        return None
+
     said = []
-    for position, reason in enumerate(have_reasons):
+    have_reasons = [bytes.fromhex(r) for r in have.get('reasons_hex', [])]
+    for reason in have_reasons:
         match = MEMBER_FAILED.fullmatch(reason)
-        if not match or match.group(2) != b'HardCeiling' or match.group(1) not in over:
+        if not match or match.group(2) != b'HardCeiling':
             continue
         name = match.group(1)
+        if order.count(name) != 1 or infos[order.index(name)].compress_type != 14:
+            return None
+        info = infos[order.index(name)]
+        start, dictionary = lzma_dictionary_at(data, info.header_offset)
+        if dictionary is None or dictionary <= LZMA_LIMIT:
+            return None
         failed = [i for i, r in enumerate(reasons)
                   if (m := MEMBER_FAILED.fullmatch(r)) and m.group(1) == name and m.group(2) != b'HardCeiling']
         entries = [m for m in members if bytes.fromhex(m['name_hex']) == name]
         if len(failed) == 1 and not entries:
-            reference_type = MEMBER_FAILED.fullmatch(reasons[failed[0]]).group(2).decode()
+            said.append(f'{name!r}: the reference failed it too ({MEMBER_FAILED.fullmatch(reasons[failed[0]]).group(2).decode()})')
             reasons[failed[0]] = reason
-            said.append(f'{name!r}: the reference failed it too ({reference_type})')
         elif len(entries) == 1 and not failed:
+            try:
+                owners = [owner(r) for r in reasons]
+            except LookupError:
+                return None
+            before = order[:order.index(name)]
+            if any(o is not None and o != b'\x00budget' and order.count(o) != 1 for o in owners):
+                return None  # a reason naming a member that is not in the order once: not placed
+            position = sum(1 for o in owners if o is None or (o != b'\x00budget' and o in before))
             members.remove(entries[0])
-            reasons.insert(min(position, len(reasons)), reason)
-            said.append(f'{name!r}: the reference extracted it')
+            reasons.insert(position, reason)
+            said.append(f'{name!r}: the reference extracted it; reason at position {position}')
         else:
             return None
-        start, dictionary = over[name]
         said[-1] += f', dictionary {dictionary} bytes (LZMA header at offset {start}) > limit {LZMA_LIMIT}'
     if not said:
         return None
@@ -767,7 +824,7 @@ def main():
     counts = {field: [0, 0] for field in FIELDS}
     tally = {'inputs': 0, 'archive for the reference': 0, 'archive for C++': 0, 'inputs with a difference': 0,
              'no line from the probe': 0, 'unreadable lines': 0, 'probe failures': 0, 'damaged variants': 0,
-             'differences explained exactly by KD-1 (still counted as differences)': 0, 'KD-1 checks': 0, 'inputs kept': 0}
+             'known KD-1, not failing (listed)': 0, 'KD-1 checks': 0, 'inputs kept': 0}
     stopped = False
     shown = 0
     linux_table, out_file = None, None
@@ -853,20 +910,22 @@ def main():
                         print(f'KD-1 CHECK FAIL  {name}: the C++ view is not the reference view changed by KD-1')
                         different = True
                 if different:
-                    tally['inputs with a difference'] += 1
                     with open(path, 'rb') as f:
                         data = f.read()
-                    explained = None if note == 'KD-1 check' else kd1_explains(data, want, have)
+                    explained = None if kd1_check else kd1_explains(data, want, have)
                     if explained:
-                        tally['differences explained exactly by KD-1 (still counted as differences)'] += 1
-                    if shown < 20:
+                        # r-01's ruling of 2026-11-29: proven exactly by kd1_explains, listed every
+                        # time with the input's SHA-256 and the dictionary size, not failing
+                        tally['known KD-1, not failing (listed)'] += 1
+                        print(f'KNOWN KD-1  {name} ({note}) sha256 {digest}: {explained}')
+                    else:
+                        tally['inputs with a difference'] += 1
+                    if shown < 20 and not explained:
                         shown += 1
                         print(f'DIFF  {name} ({note}) sha256 {digest}\n      reference: {show(want)}\n      C++:       {show(have)}')
                         for member, header_at, start, dictionary in zip_lzma_dictionaries(data):
                             print(f'      lzma member {member!r}: local header at {header_at}, LZMA header at {start}, '
                                   f'dictionary {dictionary} bytes')
-                        if explained:
-                            print(f'      KNOWN KD-1: {explained}')
                     if KEEP_DIR and tally['inputs kept'] < KEEP_MAX:
                         os.makedirs(KEEP_DIR, exist_ok=True)
                         shutil.copyfile(path, os.path.join(KEEP_DIR, name))
@@ -907,6 +966,7 @@ def main():
               f"damaged variants")
     print(f"archive_parity: compared {tally['damaged variants']} damaged variants")
     print(f"archive_parity: {tally['inputs with a difference']} differences")
+    print(f"archive_parity: {tally['known KD-1, not failing (listed)']} known KD-1 differences (listed above, not failing)")
     print('archive_parity: FAIL' if failed else 'archive_parity: ok')
     if failed:
         return 1
