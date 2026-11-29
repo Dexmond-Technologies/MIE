@@ -50,8 +50,9 @@ Every other difference fails. No other known difference is treated this way.
 Settings (environment):
   MIE_ARCHIVE_SEED       seed of the generator (default 20261123)
   MIE_ARCHIVE_VARIANTS   least number of damaged variants in all (default 2000)
-  MIE_ARCHIVE_KEEP_DIFFS a folder: the first 50 differing inputs are copied there, with
-                         notes.jsonl (name, what was done, SHA-256)
+  MIE_ARCHIVE_KEEP_DIFFS a folder: every differing input (and every KNOWN KD-1 input) is listed
+                         in notes.jsonl there (name, what was done, SHA-256, kd1, kept) and copied
+                         until the cap (parity_keep.py, MIE_PARITY_KEEP_MAX_BYTES, default 256 MiB)
 """
 import bz2
 import gc
@@ -76,6 +77,8 @@ import zlib
 PROBE, REPO = sys.argv[1], os.path.abspath(sys.argv[2])
 sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, 'engine', 'tools', 'parity'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import parity_keep  # noqa: E402  every differing input listed with its SHA-256 and kept (r-01, B-4448)
 SEED = int(os.environ.get('MIE_ARCHIVE_SEED', '20261123'))
 MIN_VARIANTS = int(os.environ.get('MIE_ARCHIVE_VARIANTS', '2000'))
 BATCH_FILES = 300
@@ -107,7 +110,6 @@ TEXT = b'The garden needs water on Tuesday.\r\n' * 8
 MIB = 1024 * 1024
 LZMA_LIMIT = 256 * MIB  # Options::lzma_memory_limit, engine/include/mie/archive.hpp (KD-1)
 KEEP_DIR = os.environ.get('MIE_ARCHIVE_KEEP_DIFFS', '')
-KEEP_MAX = 50
 
 
 # ---- zip, written by hand so that every field can be set ------------------------------------
@@ -877,6 +879,7 @@ def main():
              'known KD-1, not failing (listed)': 0, 'KD-1 checks': 0, 'KD-4 checks': 0, 'inputs kept': 0}
     stopped = False
     shown = 0
+    keeper = parity_keep.Keeper('archive_parity', KEEP_DIR, SEED)
     linux_table, out_file = None, None
     if REFERENCE_IN:
         linux_table = {}
@@ -981,13 +984,8 @@ def main():
                         for member, header_at, start, dictionary in zip_lzma_dictionaries(data):
                             print(f'      lzma member {member!r}: local header at {header_at}, LZMA header at {start}, '
                                   f'dictionary {dictionary} bytes')
-                    if KEEP_DIR and tally['inputs kept'] < KEEP_MAX:
-                        os.makedirs(KEEP_DIR, exist_ok=True)
-                        shutil.copyfile(path, os.path.join(KEEP_DIR, name))
-                        with open(os.path.join(KEEP_DIR, 'notes.jsonl'), 'a', encoding='utf-8') as f:
-                            f.write(json.dumps({'file': name, 'note': note, 'sha256': digest, 'seed': SEED,
-                                                'kd1': explained}) + '\n')
-                        tally['inputs kept'] += 1
+                    keeper.keep(name, data, note, kd1=explained)
+                    tally['inputs kept'] = keeper.kept
                 os.remove(path)
             gc.collect()
 
@@ -1014,6 +1012,7 @@ def main():
         print(f'{field}: compared {counts[field][0]}, different {counts[field][1]}')
     for key, value in tally.items():
         print(f'{key}: {value}')
+    keeper.summary()
     failed = (tally['inputs with a difference'] or tally['unreadable lines'] or tally['probe failures'] or
               (tally['inputs'] == 0 and not stopped))
     if stopped:

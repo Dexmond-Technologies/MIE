@@ -259,10 +259,10 @@ if [ -n "$PARITY_TESTS" ]; then
         pids=""
         for test in $PARITY_TESTS; do
             case "$test" in
-                pe_parity) probe="mie-pe-probe" ;;
-                pe_analysis_parity) probe="mie-pe-analysis-probe" ;;
-                archive_parity) probe="mie-archive-probe" ;;
-                *) probe="" ;;
+                pe_parity) probe="mie-pe-probe"; keep="$RUN_DIR/pe-diffs" ;;
+                pe_analysis_parity) probe="mie-pe-analysis-probe"; keep="$RUN_DIR/pe-analysis-diffs" ;;
+                archive_parity) probe="mie-archive-probe"; keep="$RUN_DIR/archive-diffs" ;;
+                *) probe=""; keep="" ;;
             esac
             if [ "$test" = "archive_parity" ] && [ -e "$RUN_DIR/no-yara" ]; then
                 echo "yara-python 4.5.1 is not installed: the archive test needs it" >"$RUN_DIR/$test.log"
@@ -277,7 +277,7 @@ if [ -n "$PARITY_TESTS" ]; then
             (
                 MIE_PE_TOTAL_VARIANTS="$PARITY_TOTAL" MIE_PE_SEED="$PARITY_SEED" \
                 MIE_ARCHIVE_VARIANTS="$PARITY_TOTAL" MIE_ARCHIVE_SEED="$PARITY_SEED" \
-                MIE_ARCHIVE_KEEP_DIFFS="$RUN_DIR/archive-diffs" \
+                MIE_ARCHIVE_KEEP_DIFFS="$keep" MIE_PE_KEEP_DIFFS="$keep" \
                 MIE_PARITY_DEADLINE_UNIX="$PARITY_DEADLINE_UNIX" nice -n 10 \
                     "$VENV/bin/python" "$SRC/engine/tests/$test.py" "$BUILD_ENGINE/$probe" "$SRC" \
                     >"$RUN_DIR/$test.log" 2>&1

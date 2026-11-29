@@ -29,7 +29,11 @@ Settings (environment), for the nightly run on a cluster node:
   MIE_PE_VARIANTS_PER_BASE  damaged variants per base file (default 100, the per-push number)
   MIE_PE_TOTAL_VARIANTS     if set: at least this many variants in all (spread over the base files)
   MIE_PE_SEED               seed of the generator (default 20261123; the nightly run passes the date)
-Files are written, compared and removed in batches, so a large run needs little memory and disk.
+  MIE_PE_KEEP_DIFFS         a folder: every differing input is listed in notes.jsonl there (name,
+                            SHA-256, kept) and copied until the cap (parity_keep.py; also used by
+                            pe_analysis_parity.py)
+Files are written, compared and removed in batches, so a large run needs little memory and disk;
+every differing input is printed with its SHA-256 (the first 1,000) whether or not it is kept.
 """
 import hashlib
 import itertools
@@ -45,7 +49,10 @@ import time
 PROBE, REPO = sys.argv[1], os.path.abspath(sys.argv[2])
 sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, 'engine', 'tools', 'parity'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import parity_keep  # noqa: E402  every differing input listed with its SHA-256 and kept (r-01, B-4448)
 SEED = int(os.environ.get('MIE_PE_SEED', '20261123'))
+KEEP_DIR = os.environ.get('MIE_PE_KEEP_DIFFS', '')
 VARIANTS_PER_BASE = int(os.environ.get('MIE_PE_VARIANTS_PER_BASE', '100'))
 TOTAL_VARIANTS = int(os.environ.get('MIE_PE_TOTAL_VARIANTS', '0'))
 BATCH_FILES = 400
@@ -595,10 +602,14 @@ def _reference_view(path):
 
 
 def compare(name, want, got, counts, shown):
+    """Counts each field; True if any field of this file differs."""
+    found = [False]
+
     def differ(field, a, b):
         counts[field] = counts.get(field, [0, 0])
         counts[field][0] += 1
         if a != b:
+            found[0] = True
             counts[field][1] += 1
             if shown[0] < 20:
                 shown[0] += 1
@@ -607,7 +618,7 @@ def compare(name, want, got, counts, shown):
         return False
 
     if differ('parsed', want['parsed'], got.get('parsed')) or not want['parsed']:
-        return
+        return found[0]
     data = want.pop('_data')
     for field, value in want.items():
         if field == 'sections':
@@ -621,11 +632,13 @@ def compare(name, want, got, counts, shown):
             differ('tls', value, {k: theirs.get(k) for k in value})
         else:
             differ(field, value, got.get(field))
+    return found[0]
 
 
 def main():
     rng = random.Random(SEED)
     counts, shown = {}, [0]
+    keeper = parity_keep.Keeper('pe_parity', KEEP_DIR, SEED)
     tally = {'bases': 0, 'variants': 0, 'both': 0, 'lines': 0, 'unreadable': 0, 'ordinal_named': 0}
     stopped = False
     with tempfile.TemporaryDirectory(prefix='mie-pe-') as tmp:
@@ -645,7 +658,7 @@ def main():
                 print(f'FAIL  the probe ended with exit code {code} on a batch starting at {batch[0][1]}')
                 counts['probe exit code'] = [counts.get('probe exit code', [0, 0])[0] + 1,
                                              counts.get('probe exit code', [0, 0])[1] + 1]
-            for kind, name, _ in batch:
+            for kind, name, data in batch:
                 tally['bases' if kind == 'base' else 'variants'] += 1
                 want = reference_view(os.path.join(case_dir, name))
                 have = got.get(name, {'parsed': None})
@@ -654,7 +667,9 @@ def main():
                     if any(s['by_ordinal'] and s['name'] for lib in want['imports'] + want['delay_imports']
                            for s in lib['symbols']):
                         tally['ordinal_named'] += 1
-                compare(name, want, have, counts, shown)
+                if compare(name, want, have, counts, shown):
+                    keeper.keep(name, data, kind)
+    keeper.summary()
     print(f"probe: {tally['lines']} lines read, {tally['unreadable']} unreadable")
     print(f"{tally['bases']} base files, {tally['variants']} damaged variants, {tally['both']} parse on both sides")
     print(f"files where pefile names an import by ordinal from its tables: {tally['ordinal_named']}")

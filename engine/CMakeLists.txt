@@ -290,6 +290,10 @@ if(MIE_BUILD_TESTS)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_parity.py
                    $<TARGET_FILE:mie-archive-probe> ${MIE_REPO_ROOT})
   set_tests_properties(archive_parity PROPERTIES TIMEOUT 3600)
+  # the parity tests' keeping of every differing input (reviewer r-01, B-4448)
+  add_test(NAME parity_keep
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_keep_check.py)
+  set_tests_properties(parity_keep PROPERTIES TIMEOUT 120)
   if(WIN32)
     # A measurement, not a test: it prints what it measured and never fails.
     add_test(NAME wvt_rights

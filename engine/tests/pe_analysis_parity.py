@@ -25,7 +25,9 @@ The packer rule name is given to every file on both sides (not only to the files
 confirmation rule on every file.
 
 Per field: how many files were compared and how many differ; the first 20 differences in
-full. Exit code 1 on any difference, or when fewer than 2,000 variants were built.
+full; every file with a difference printed with its SHA-256 (the first 1,000) and, with
+MIE_PE_KEEP_DIFFS set, listed in notes.jsonl there and copied until the cap (parity_keep.py).
+Exit code 1 on any difference, or when fewer than 2,000 variants were built.
 """
 import json
 import os
@@ -156,6 +158,8 @@ def main():
     lines_read = unreadable_lines = probe_failures = 0
     stopped = False
     planned = 0
+    # every file with a difference listed with its SHA-256 and kept (r-01, B-4448; MIE_PE_KEEP_DIFFS)
+    keeper = pe_parity.parity_keep.Keeper('pe_analysis_parity', pe_parity.KEEP_DIR, pe_parity.SEED)
 
     with tempfile.TemporaryDirectory(prefix='mie-pea-') as tmp:
         bases = pe_parity.base_files(tmp)
@@ -222,7 +226,9 @@ def main():
                                       f'C++ {head_have.get(field)!r}')
                 if different:
                     tally['files with any difference'] += 1
+                    keeper.keep(name, data, kind)
 
+    keeper.summary()
     print(f'probe: {lines_read} lines read, {unreadable_lines} unreadable')
     print(f'{len(bases)} base files, {variants_built} damaged variants; ' + '; '.join(f'{k}: {v}' for k, v in tally.items()))
     print(f'files where the packer layout is confirmed in the reference: {confirmed_files}')

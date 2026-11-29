@@ -26,8 +26,11 @@ recorded FAILED with the version and not run. Its virtual environment is `venv-3
 Since 2026-11-23 the archive readers are part of it too (`engine/tests/archive_parity.py`,
 at least 200,000 damaged archives, `MIE_ARCHIVE_VARIANTS`; reviewer's conditions before gate 3,
 board B-3628); it needs `yara-python==4.5.1` because it builds the reference's own engine.
-The first 50 archives that differ are kept in `<run folder>/archive-diffs/` with `notes.jsonl`
-(file, what was done, SHA-256, seed); they are generated test archives, harmless. Each
+Every input that differs, in each of the three parity tests, is listed with its SHA-256 in
+`notes.jsonl` of `<run folder>/archive-diffs/`, `pe-diffs/` or `pe-analysis-diffs/` (file, what was
+done, SHA-256, seed, size, kept) and copied there until 256 MiB per test; past that it is listed
+"not kept (cap)" (reviewer r-01, B-4448; incident INC-2026-11-29-MIE-INPUTS, where the inputs of
+the night of 2026-11-25 were not kept). They are generated test files, harmless. Each
 difference in the log carries its SHA-256, and for a zip the LZMA dictionary sizes; one that the
 known difference KD-1 explains exactly is listed `KNOWN KD-1` with its SHA-256 and dictionary size and
 does not fail the night (reviewer r-01, 2026-11-29); their number is in the record, also when 0.
