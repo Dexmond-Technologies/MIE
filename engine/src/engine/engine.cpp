@@ -167,6 +167,13 @@ bool in_set(const std::vector<std::size_t>& set, std::size_t value) {
     return std::find(set.begin(), set.end(), value) != set.end();
 }
 
+// The profile's choices for the string indicators (D-1).
+strings::ScanOptions strings_options_of(const EngineOptions& options) {
+    strings::ScanOptions out;
+    out.fixed_b64_executable = options.d1_fixed_b64_executable;
+    return out;
+}
+
 std::string section_name(const pe::Analysis& analysis, std::size_t index) {
     return index < analysis.section_names.size() ? analysis.section_names[index] : std::string();
 }
@@ -472,7 +479,7 @@ Engine::Outcome Engine::scan_oversize(std::span<const std::uint8_t> head, std::s
 
     // String indicators on the windows: only these two are scored on this path.
     for (const auto& [name, chunk] : windows) {
-        const strings::Indicators found = strings::scan(chunk);
+        const strings::Indicators found = strings::scan(chunk, {}, strings_options_of(options_));
         if (found.b64_executable) {
             scorer.add_finding("b64_executable", "b64_executable pattern in " + name + " window");
         }
@@ -687,7 +694,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     // --- String indicators on the analysis buffer (core.py:274-305). API names that are
     // only the name entries of imports the import analysis already scored are not counted
     // again; the suppression applies only when such entries exist. ---
-    const strings::Indicators indicators = strings::scan(buffer, import_name_spans);
+    const strings::Indicators indicators = strings::scan(buffer, import_name_spans, strings_options_of(options_));
     if (indicators.powershell) {
         scorer.add_finding("suspicious_string", "Suspicious strings (powershell)");
     }

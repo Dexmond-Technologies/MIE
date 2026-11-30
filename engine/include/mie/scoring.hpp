@@ -34,6 +34,7 @@ struct SignatureSwitches {            // mie::signature::Options, field by field
 };
 struct ProfileSwitches {
     bool never_clean_when_incomplete = false;  // P2-1: an incomplete result is never shown CLEAN
+    bool d1_fixed_b64_executable = false;      // D-1 (F-1)
     SignatureSwitches signature;
     bool operator==(const ProfileSwitches&) const = default;
 };

@@ -314,6 +314,7 @@ std::unique_ptr<Prepared> prepare(mie::worker::Job& job) {
     const mie::SignatureVerifier* verifier = &prepared->no_signatures;
     if (prepared->table_ok) {
         options.never_clean_when_incomplete = prepared->table.switches.never_clean_when_incomplete;
+        options.d1_fixed_b64_executable = prepared->table.switches.d1_fixed_b64_executable;
         if (!job.roots_pem.empty() && !job.trusted_publishers_json.empty()) {
             const mie::SignatureSwitches& from = prepared->table.switches.signature;
             mie::signature::Options signature_options;

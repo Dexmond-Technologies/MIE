@@ -142,7 +142,25 @@ bool has_obfuscated_script(std::span<const char> text) {
     return false;
 }
 
-Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& skip_api_spans) {
+bool has_b64_executable_fixed(std::span<const char> text) {
+    // D-1 (F-1): TVqQAAMAAAAEAAAA, TVpQAAIAA or TVoAAAAAA (the base64 of the real "MZ" header forms),
+    // case-sensitive, followed by at least 24 base64 characters. The reference's typo prefix
+    // "TVqQAAMAAAA4A" no longer counts on its own.
+    static constexpr std::string_view prefixes[] = {"TVqQAAMAAAAEAAAA", "TVpQAAIAA", "TVoAAAAAA"};
+    constexpr std::size_t kFollowing = 24;
+    for (const std::string_view prefix : prefixes) {
+        if (text.size() < prefix.size() + kFollowing) continue;
+        for (std::size_t i = 0; i + prefix.size() + kFollowing <= text.size(); ++i) {
+            if (!std::equal(prefix.begin(), prefix.end(), text.begin() + static_cast<std::ptrdiff_t>(i))) continue;
+            std::size_t run = 0;
+            while (run < kFollowing && base64_char(text[i + prefix.size() + run])) ++run;
+            if (run == kFollowing) return true;
+        }
+    }
+    return false;
+}
+
+Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& skip_api_spans, const ScanOptions& options) {
     Indicators found;
     std::vector<Span> skip(skip_api_spans);
     std::sort(skip.begin(), skip.end());
@@ -150,7 +168,10 @@ Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& ski
     const auto apply = [&](std::span<const char> text, bool counts_for_api) {
         ++found.string_count;
         if (!found.powershell && has_powershell(text)) found.powershell = true;
-        if (!found.b64_executable && has_b64_executable(text)) found.b64_executable = true;
+        if (!found.b64_executable &&
+            (options.fixed_b64_executable ? has_b64_executable_fixed(text) : has_b64_executable(text))) {
+            found.b64_executable = true;
+        }
         if (!found.obfuscated_script && has_obfuscated_script(text)) found.obfuscated_script = true;
         if (counts_for_api && !found.suspicious_api && has_suspicious_api(text)) found.suspicious_api = true;
     };

@@ -62,6 +62,8 @@ struct EngineOptions {
     // Shipped profile's rule, OFF in parity: a result that is not fully scanned is never
     // shown with the CLEAN verdict; its verdict text becomes kNotFullyScannedVerdict.
     bool never_clean_when_incomplete = false;
+    // D-1 (F-1): the real base64 executable prefixes instead of the reference's typo.
+    bool d1_fixed_b64_executable = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

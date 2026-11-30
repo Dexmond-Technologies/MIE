@@ -37,12 +37,21 @@ using Span = std::pair<std::uint64_t, std::uint64_t>;
 // Scans `data`. `skip_api_spans`: ASCII runs whose offsets are exactly one of these spans do
 // not count for suspicious_api (the name entries of imports the import analysis has already
 // scored); UTF-16 runs always count. The vector need not be sorted.
-Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& skip_api_spans = {});
+// The profile's choices for the indicators (design 7b; the parity profile: all false).
+struct ScanOptions {
+    // D-1 (design F-1, R-1): the base64 marker of an executable is one of the three real header
+    // prefixes followed by at least 24 base64 characters, instead of the reference's typo.
+    bool fixed_b64_executable = false;
+};
+
+Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& skip_api_spans = {},
+                const ScanOptions& options = ScanOptions{});
 
 // The matchers on one run of text, exposed for tests.
 bool has_powershell(std::span<const char> text);
 bool has_suspicious_api(std::span<const char> text);
 bool has_b64_executable(std::span<const char> text);
+bool has_b64_executable_fixed(std::span<const char> text);  // D-1
 bool has_obfuscated_script(std::span<const char> text);
 
 }  // namespace mie::strings

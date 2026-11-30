@@ -83,7 +83,10 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
     }
     const json signature_object = *signature;
     top.erase("signature");
-    if (!read_closed_booleans(top, "switches", {{"never_clean_when_incomplete", &s.never_clean_when_incomplete}}, error)) {
+    if (!read_closed_booleans(top, "switches",
+                              {{"never_clean_when_incomplete", &s.never_clean_when_incomplete},
+                               {"d1_fixed_b64_executable", &s.d1_fixed_b64_executable}},
+                              error)) {
         return false;
     }
     SignatureSwitches& g = s.signature;

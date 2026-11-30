@@ -247,7 +247,7 @@ TEST_CASE("the parity table's switches are the reference's behaviour", "[scoring
     REQUIRE_FALSE(t.switches.signature.require_second_check);
 }
 
-TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, the rest as parity", "[scoring]") {
+TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, D-1 on, the rest as parity", "[scoring]") {
     mie::ScoringTable s;
     std::string error;
     const bool ok = mie::load_scoring_table(stage1_table_text(), s, error);
@@ -255,6 +255,7 @@ TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, the r
     REQUIRE(ok);
     REQUIRE(s.profile == "stage1");
     REQUIRE_FALSE(s.switches.never_clean_when_incomplete);      // its own step, after D-5
+    REQUIRE(s.switches.d1_fixed_b64_executable);                // D-1: switched on (its step)
     REQUIRE_FALSE(s.switches.signature.verify_every_entry);     // D-13: its own step
     REQUIRE_FALSE(s.switches.signature.accept_unread_fields);   // D-17..D-23: the shipped cap's strict checks
     REQUIRE_FALSE(s.switches.signature.signer_by_second_lookup);

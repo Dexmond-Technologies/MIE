@@ -89,6 +89,7 @@
   "alert_threshold": 30,
   "switches": {
     "never_clean_when_incomplete": false,
+    "d1_fixed_b64_executable": false,
     "signature": {
       "verify_every_entry": false,
       "accept_unread_fields": true,
