@@ -68,6 +68,8 @@ struct EngineOptions {
     bool d2_import_precision = false;
     // D-3 (F-7, F-8, F-9): delay imports, merged import lists, the fix branch's API names.
     bool d3_imports = false;
+    // D-11 (F-13): a suspicious-API string match at an import-name span is dropped by position.
+    bool d11_exact_api_positions = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

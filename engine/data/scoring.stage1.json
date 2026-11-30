@@ -92,6 +92,7 @@
     "d1_fixed_b64_executable": true,
     "d2_import_precision": true,
     "d3_imports": true,
+    "d11_exact_api_positions": true,
     "signature": {
       "verify_every_entry": false,
       "accept_unread_fields": false,

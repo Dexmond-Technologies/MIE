@@ -258,6 +258,7 @@ TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, D-1 o
     REQUIRE(s.switches.d1_fixed_b64_executable);                // D-1: switched on (its step)
     REQUIRE(s.switches.d2_import_precision);                    // D-2: import precision switched on
     REQUIRE(s.switches.d3_imports);                             // D-3: switched on (its step)
+    REQUIRE(s.switches.d11_exact_api_positions);                // D-11: switched on (its step)
     REQUIRE_FALSE(s.switches.signature.verify_every_entry);     // D-13: its own step
     REQUIRE_FALSE(s.switches.signature.accept_unread_fields);   // D-17..D-23: the shipped cap's strict checks
     REQUIRE_FALSE(s.switches.signature.signer_by_second_lookup);

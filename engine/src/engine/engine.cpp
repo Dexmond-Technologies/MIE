@@ -180,6 +180,7 @@ pe::AnalysisOptions analysis_options_of(const EngineOptions& options) {
 strings::ScanOptions strings_options_of(const EngineOptions& options) {
     strings::ScanOptions out;
     out.fixed_b64_executable = options.d1_fixed_b64_executable;
+    out.exact_api_positions = options.d11_exact_api_positions;
     return out;
 }
 

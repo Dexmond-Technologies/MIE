@@ -341,6 +341,7 @@ if(MIE_BUILD_TESTS)
     tests/test_pe_d3.cpp
     tests/test_second_check.cpp
     tests/test_strings_d1.cpp
+    tests/test_strings_d11.cpp
     tests/test_transport.cpp
   )
   target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive mie_signature mie_pe_analysis LibLZMA::LibLZMA

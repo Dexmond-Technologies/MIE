@@ -42,6 +42,10 @@ struct ScanOptions {
     // D-1 (design F-1, R-1): the base64 marker of an executable is one of the three real header
     // prefixes followed by at least 24 base64 characters, instead of the reference's typo.
     bool fixed_b64_executable = false;
+    // D-11 (design F-13, the fix branch's FA-1 + R-6): inside an ASCII run that is not itself an
+    // import-name span, each suspicious-API MATCH whose exact position is such a span is dropped
+    // (the reference drops only a run that is exactly a span).
+    bool exact_api_positions = false;
 };
 
 Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& skip_api_spans = {},
@@ -50,6 +54,9 @@ Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& ski
 // The matchers on one run of text, exposed for tests.
 bool has_powershell(std::span<const char> text);
 bool has_suspicious_api(std::span<const char> text);
+// D-11: the suspicious-API matches of `text` as Python's finditer gives them for the reference's
+// pattern (leftmost, case-insensitive, non-overlapping), as (offset, offset + length) in `text`.
+std::vector<Span> suspicious_api_matches(std::span<const char> text);
 bool has_b64_executable(std::span<const char> text);
 bool has_b64_executable_fixed(std::span<const char> text);  // D-1
 bool has_obfuscated_script(std::span<const char> text);

@@ -317,6 +317,7 @@ std::unique_ptr<Prepared> prepare(mie::worker::Job& job) {
         options.d1_fixed_b64_executable = prepared->table.switches.d1_fixed_b64_executable;
         options.d2_import_precision = prepared->table.switches.d2_import_precision;
         options.d3_imports = prepared->table.switches.d3_imports;
+        options.d11_exact_api_positions = prepared->table.switches.d11_exact_api_positions;
         if (!job.roots_pem.empty() && !job.trusted_publishers_json.empty()) {
             const mie::SignatureSwitches& from = prepared->table.switches.signature;
             mie::signature::Options signature_options;

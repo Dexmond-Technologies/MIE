@@ -98,6 +98,7 @@ PARITY_SWITCHES = {
     'd1_fixed_b64_executable': False,
     'd2_import_precision': False,
     'd3_imports': False,
+    'd11_exact_api_positions': False,
     'signature': {
         'verify_every_entry': False,
         'accept_unread_fields': True,

@@ -87,7 +87,8 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
                               {{"never_clean_when_incomplete", &s.never_clean_when_incomplete},
                                {"d1_fixed_b64_executable", &s.d1_fixed_b64_executable},
                                {"d2_import_precision", &s.d2_import_precision},
-                               {"d3_imports", &s.d3_imports}},
+                               {"d3_imports", &s.d3_imports},
+                               {"d11_exact_api_positions", &s.d11_exact_api_positions}},
                               error)) {
         return false;
     }

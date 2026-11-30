@@ -101,6 +101,33 @@ bool has_suspicious_api(std::span<const char> text) {
            contains_nocase(text, MIE_INTERNAL_STR("reflectiveloader"));
 }
 
+std::vector<Span> suspicious_api_matches(std::span<const char> text) {
+    // (VirtualAlloc|CreateRemoteThread|WriteProcessMemory|LdrLoadDll|ReflectiveLoader), ignoring
+    // case. No name is a prefix of another, so the first that fits at a position is the match.
+    const std::array<std::string_view, 5> names{
+        MIE_INTERNAL_STR("virtualalloc"), MIE_INTERNAL_STR("createremotethread"),
+        MIE_INTERNAL_STR("writeprocessmemory"), MIE_INTERNAL_STR("ldrloaddll"),
+        MIE_INTERNAL_STR("reflectiveloader")};
+    std::vector<Span> out;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t length = 0;
+        for (const std::string_view name : names) {
+            if (at_nocase(text, at, name)) {
+                length = name.size();
+                break;
+            }
+        }
+        if (length == 0) {
+            ++at;
+            continue;
+        }
+        out.emplace_back(at, at + length);
+        at += length;
+    }
+    return out;
+}
+
 bool has_b64_executable(std::span<const char> text) {
     // TVqQAAMAAAA4A[A-Za-z0-9+/=]+ : case-sensitive, at least one base64 character after it.
     const std::string_view marker = MIE_INTERNAL_STR("TVqQAAMAAAA4A");
@@ -199,7 +226,22 @@ Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& ski
         }
         if (end - i >= kMinRunLength) {
             const bool skipped = std::binary_search(skip.begin(), skip.end(), Span{i, end});
-            apply(std::span<const char>(reinterpret_cast<const char*>(data.data()) + i, end - i), !skipped);
+            const std::span<const char> run(reinterpret_cast<const char*>(data.data()) + i, end - i);
+            if (options.exact_api_positions && !skipped && !skip.empty()) {
+                // D-11: the other indicators as always; suspicious_api only from matches whose
+                // exact position is not an import-name span.
+                apply(run, false);
+                if (!found.suspicious_api) {
+                    for (const Span& match : suspicious_api_matches(run)) {
+                        if (!std::binary_search(skip.begin(), skip.end(), Span{i + match.first, i + match.second})) {
+                            found.suspicious_api = true;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                apply(run, !skipped);
+            }
         }
         i = end;
     }
