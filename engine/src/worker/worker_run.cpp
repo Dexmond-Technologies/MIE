@@ -293,7 +293,7 @@ int main(int argc, char** argv) {
         {"rules", description.rule_files},
         {"rules_sha256", description.rules_sha256},
         {"options", json{{"use_reputation", use_reputation}, {"reputation_sha256", reputation_sha256}}},
-        {"signature_checking", "not built: every signature is unavailable"},
+        {"signature_checking", "none: every signature is unavailable"},  // as mie-parity-run says it
         // Reviewer's condition 6 of M-13: pool size and age in the result header. (compare.py
         // --identical leaves header lines out; worker_cases compares the headers itself.)
         {"worker_pool",
