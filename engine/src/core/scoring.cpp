@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -35,6 +36,73 @@ bool read_text(const json& obj, const char* key, std::string& out, std::string& 
     return true;
 }
 
+// A closed object of booleans: exactly `keys`, each a boolean. False with `error` otherwise.
+bool read_closed_booleans(const json& obj, const std::string& where, const std::vector<std::pair<const char*, bool*>>& keys,
+                          std::string& error) {
+    if (!obj.is_object()) {
+        error = "scoring table: not an object: " + where;
+        return false;
+    }
+    for (auto it = obj.begin(); it != obj.end(); ++it) {
+        bool known = false;
+        for (const auto& key : keys) {
+            known = known || it.key() == key.first;
+        }
+        if (!known) {
+            error = "scoring table: unknown switch: " + where + "." + it.key();
+            return false;
+        }
+    }
+    for (const auto& key : keys) {
+        const auto found = obj.find(key.first);
+        if (found == obj.end()) {
+            error = std::string("scoring table: missing switch: ") + where + "." + key.first;
+            return false;
+        }
+        if (!found->is_boolean()) {
+            error = std::string("scoring table: switch is not true or false: ") + where + "." + key.first;
+            return false;
+        }
+        *key.second = found->get<bool>();
+    }
+    return true;
+}
+
+bool read_switches(const json& table, ProfileSwitches& out, std::string& error) {
+    const auto found = table.find("switches");
+    if (found == table.end() || !found->is_object()) {
+        error = "scoring table: missing or not an object: switches";
+        return false;
+    }
+    ProfileSwitches s;
+    json top = *found;
+    const auto signature = top.find("signature");
+    if (signature == top.end()) {
+        error = "scoring table: missing switch: switches.signature";
+        return false;
+    }
+    const json signature_object = *signature;
+    top.erase("signature");
+    if (!read_closed_booleans(top, "switches", {{"never_clean_when_incomplete", &s.never_clean_when_incomplete}}, error)) {
+        return false;
+    }
+    SignatureSwitches& g = s.signature;
+    if (!read_closed_booleans(signature_object, "switches.signature",
+                              {{"verify_every_entry", &g.verify_every_entry},
+                               {"accept_unread_fields", &g.accept_unread_fields},
+                               {"signer_by_second_lookup", &g.signer_by_second_lookup},
+                               {"accept_long_lengths", &g.accept_long_lengths},
+                               {"accept_md5", &g.accept_md5},
+                               {"accept_malformed_page_hashes", &g.accept_malformed_page_hashes},
+                               {"accept_leftovers", &g.accept_leftovers},
+                               {"require_second_check", &g.require_second_check}},
+                              error)) {
+        return false;
+    }
+    out = s;
+    return true;
+}
+
 bool read_int_map(const json& obj, const char* key, std::map<std::string, int>& out, std::string& error) {
     if (!obj.is_object() || !obj.contains(key) || !obj.at(key).is_object()) {
         error = std::string("scoring table: missing or not an object: ") + key;
@@ -62,7 +130,7 @@ bool load_scoring_table(std::string_view json_text, ScoringTable& out, std::stri
     static const std::set<std::string> known{
         "schema_version", "profile", "source", "weights", "default_weight", "families",
         "yara_severity_weights", "family_caps", "uncappable_families", "signed_cap", "score_max",
-        "verdicts", "limits", "alert_threshold"};
+        "verdicts", "limits", "alert_threshold", "switches"};
     for (auto it = j.begin(); it != j.end(); ++it) {
         if (known.count(it.key()) == 0) {
             error = "scoring table: unknown field: " + it.key();
@@ -140,6 +208,8 @@ bool load_scoring_table(std::string_view json_text, ScoringTable& out, std::stri
         }
         t.limits[it.key()] = it.value().get<double>();
     }
+
+    if (!read_switches(j, t.switches, error)) return false;
 
     // A table the verdict logic cannot work with is refused here, not discovered later.
     if (!(t.clean_score < t.medium_from && t.medium_from < t.malicious_from && t.malicious_from <= t.score_max)) {

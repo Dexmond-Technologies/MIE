@@ -27,11 +27,12 @@ std::string read_file(const std::filesystem::path& path) {
 // files are chosen by the rules engine's own collector (S3-C1), not by a second listing here.
 std::map<std::string, std::string> repository_data() {
     std::map<std::string, std::string> files;
-    files["scoring.json"] = read_file(kRepo / "engine" / "data" / "scoring.reference.json");
+    files["scoring.json"] = read_file(kRepo / "engine" / "data" / "scoring.stage1.json");  // what ships (7b)
     files["reputation.json"] = read_file(kRepo / "data" / "reputation.json");
     files["trusted_publishers.json"] = read_file(kRepo / "config" / "trusted_publishers.json");
     files["trust/authenticode_roots.pem"] = read_file(kRepo / "trust" / "authenticode_roots.pem");
-    for (const mie::rules::RuleSource& rule : mie::rules::collect_rule_sources(kRepo / "rules")) {
+    for (const mie::rules::RuleSource& rule :
+         mie::rules::collect_rule_sources(kRepo / "engine" / "data" / "rules-stage1")) {
         INFO(rule.file);
         REQUIRE(rule.readable);
         files["rules/" + rule.file] = rule.text;

@@ -151,6 +151,7 @@ int main(int argc, char** argv) {
     const auto rules = mie::rules::RuleSet::load(std::filesystem::path(rules_dir));
     mie::EngineOptions options;
     options.use_reputation = use_reputation;
+    options.never_clean_when_incomplete = table.switches.never_clean_when_incomplete;  // false in parity
     const mie::UnavailableSignatureVerifier no_signatures;
     const mie::Engine engine(table, *rules, reputation_text, options, &no_signatures);
     if (!engine.usable(error)) {

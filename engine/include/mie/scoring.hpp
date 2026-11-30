@@ -18,8 +18,29 @@
 
 namespace mie {
 
+// The profile's switches (design 7b; reviewer's P0 condition 3): a CLOSED object in the table.
+// Every key must be present with a boolean value and no other key may appear, so a typo can never
+// leave a difference switched off unnoticed. The parity table holds the reference's behaviour.
+struct SignatureSwitches {            // mie::signature::Options, field by field
+    bool verify_every_entry = false;  // D-13
+    bool accept_unread_fields = true;  // D-17 (true = the reference's leniency)
+    bool signer_by_second_lookup = true;  // D-19
+    bool accept_long_lengths = true;      // D-20
+    bool accept_md5 = true;               // D-21
+    bool accept_malformed_page_hashes = true;  // D-22
+    bool accept_leftovers = true;              // D-23
+    bool require_second_check = false;         // the shipped cap's second check (MIE-R1)
+    bool operator==(const SignatureSwitches&) const = default;
+};
+struct ProfileSwitches {
+    bool never_clean_when_incomplete = false;  // P2-1: an incomplete result is never shown CLEAN
+    SignatureSwitches signature;
+    bool operator==(const ProfileSwitches&) const = default;
+};
+
 struct ScoringTable {
     std::string profile;                               // "parity" or "stage1"
+    ProfileSwitches switches;
     std::map<std::string, int> weights;                // category -> weight
     int default_weight = 0;                            // weight of a category not in `weights`
     std::map<std::string, std::string> families;       // category -> family (others: own family)

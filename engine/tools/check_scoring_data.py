@@ -93,6 +93,21 @@ def _verdict_facts(scorer_cls):
 DATA_FILE = os.path.join(REPO, 'engine', 'data', 'scoring.reference.json')
 
 
+PARITY_SWITCHES = {
+    'never_clean_when_incomplete': False,
+    'signature': {
+        'verify_every_entry': False,
+        'accept_unread_fields': True,
+        'signer_by_second_lookup': True,
+        'accept_long_lengths': True,
+        'accept_md5': True,
+        'accept_malformed_page_hashes': True,
+        'accept_leftovers': True,
+        'require_second_check': False,
+    },
+}
+
+
 def self_test():
     """One deliberate wrong value at a time; each must make the check fail and be named."""
     import copy
@@ -116,6 +131,8 @@ def self_test():
         ('limits.MAX_ANALYSIS_BYTES', lambda d: d['limits'].__setitem__('MAX_ANALYSIS_BYTES', 33554433)),
         ('limits.SLIDING_HIGH_SHARE', lambda d: d['limits'].__setitem__('SLIDING_HIGH_SHARE', 0.3)),
         ('alert_threshold', lambda d: d.__setitem__('alert_threshold', 29)),
+        ('switches', lambda d: d['switches'].__setitem__('never_clean_when_incomplete', True)),
+        ('switches', lambda d: d['switches']['signature'].__setitem__('require_second_check', True)),
     ]
     missed = 0
     for expected_label, mutate in mutations:
@@ -191,6 +208,8 @@ def compare_with_reference(data):
         else:
             same(f'limits.{name}', value, core[name])
     same('alert_threshold', data['alert_threshold'], realtime.get('ALERT_THRESHOLD'))
+    # The parity profile switches every difference to the reference's behaviour (design 7b).
+    same('switches', data.get('switches'), PARITY_SWITCHES)
     return problems
 
 

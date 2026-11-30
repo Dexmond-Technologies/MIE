@@ -41,11 +41,11 @@ struct Staged {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         root = fs::temp_directory_path() / ("mie-release-config-" + std::to_string(stamp));
         data = root / "data";
-        write_file(data / "scoring.json", read_file(kRepo / "engine" / "data" / "scoring.reference.json"));
+        write_file(data / "scoring.json", read_file(kRepo / "engine" / "data" / "scoring.stage1.json"));
         write_file(data / "reputation.json", read_file(kRepo / "data" / "reputation.json"));
         write_file(data / "trusted_publishers.json", read_file(kRepo / "config" / "trusted_publishers.json"));
         write_file(data / "trust" / "authenticode_roots.pem", read_file(kRepo / "trust" / "authenticode_roots.pem"));
-        for (const auto& entry : fs::directory_iterator(kRepo / "rules")) {
+        for (const auto& entry : fs::directory_iterator(kRepo / "engine" / "data" / "rules-stage1")) {
             const std::string extension = entry.path().extension().string();
             if (entry.is_regular_file() && (extension == ".yar" || extension == ".yara")) {
                 write_file(data / "rules" / entry.path().filename(), read_file(entry.path()));
@@ -105,6 +105,13 @@ TEST_CASE("the release loader refuses any difference from the pinned data", "[da
         fs::remove(staged.data / "reputation.json");
         REQUIRE_FALSE(loads(staged, config, error));
         REQUIRE(error == "the reputation list cannot be read");
+    }
+    {
+        // Design 7b: the parity profile never ships. Its table is refused with its own message.
+        Staged staged;
+        write_file(staged.data / "scoring.json", read_file(kRepo / "engine" / "data" / "scoring.reference.json"));
+        REQUIRE_FALSE(loads(staged, config, error));
+        REQUIRE(error == "the scoring table's profile is \"parity\": only the stage 1 profile is shipped (design 7b)");
     }
     {
         Staged staged;

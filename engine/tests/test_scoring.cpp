@@ -7,6 +7,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include "mie/scoring.hpp"
 
 namespace {
@@ -208,4 +210,88 @@ TEST_CASE("the score never exceeds the maximum", "[scoring]") {
     scorer.add_floor_finding("archive_member", "x", 130);
     REQUIRE(scorer.score() == 100);
     REQUIRE(scorer.verdict() == "MALICIOUS");
+}
+
+// ---- the profile switches (design 7b; reviewer's P0 condition 3: a closed object) ----------------
+
+namespace {
+
+std::string stage1_table_text() {
+    std::ifstream in(MIE_STAGE1_TABLE_FILE, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// The parity table's text with one change made to its "switches" object by `change`.
+std::string with_switches(void (*change)(nlohmann::json&)) {
+    nlohmann::json j = nlohmann::json::parse(table_text());
+    change(j["switches"]);
+    return j.dump();
+}
+
+void refused(const std::string& text, const std::string& expected) {
+    mie::ScoringTable t;
+    std::string error;
+    REQUIRE_FALSE(mie::load_scoring_table(text, t, error));
+    REQUIRE(error == expected);
+}
+
+}  // namespace
+
+TEST_CASE("the parity table's switches are the reference's behaviour", "[scoring]") {
+    const mie::ScoringTable t = table();
+    REQUIRE(t.switches == mie::ProfileSwitches{});  // the defaults are the reference's behaviour
+    REQUIRE_FALSE(t.switches.never_clean_when_incomplete);
+    REQUIRE_FALSE(t.switches.signature.verify_every_entry);
+    REQUIRE(t.switches.signature.accept_unread_fields);
+    REQUIRE_FALSE(t.switches.signature.require_second_check);
+}
+
+TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, the rest as parity", "[scoring]") {
+    mie::ScoringTable s;
+    std::string error;
+    const bool ok = mie::load_scoring_table(stage1_table_text(), s, error);
+    INFO(error);
+    REQUIRE(ok);
+    REQUIRE(s.profile == "stage1");
+    REQUIRE_FALSE(s.switches.never_clean_when_incomplete);      // its own step, after D-5
+    REQUIRE_FALSE(s.switches.signature.verify_every_entry);     // D-13: its own step
+    REQUIRE_FALSE(s.switches.signature.accept_unread_fields);   // D-17..D-23: the shipped cap's strict checks
+    REQUIRE_FALSE(s.switches.signature.signer_by_second_lookup);
+    REQUIRE_FALSE(s.switches.signature.accept_long_lengths);
+    REQUIRE_FALSE(s.switches.signature.accept_md5);
+    REQUIRE_FALSE(s.switches.signature.accept_malformed_page_hashes);
+    REQUIRE_FALSE(s.switches.signature.accept_leftovers);
+    REQUIRE(s.switches.signature.require_second_check);         // MIE-R1
+    // Every number equals the parity table's until a D-step changes it.
+    const mie::ScoringTable p = table();
+    REQUIRE(s.weights == p.weights);
+    REQUIRE(s.families == p.families);
+    REQUIRE(s.family_caps == p.family_caps);
+    REQUIRE(s.signed_cap == p.signed_cap);
+    REQUIRE(s.limits == p.limits);
+}
+
+TEST_CASE("the switches object is closed: unknown, missing or non-boolean switches are refused", "[scoring]") {
+    refused(with_switches([](nlohmann::json& s) { s["never_clean_when_incomplet"] = true; }),
+            "scoring table: unknown switch: switches.never_clean_when_incomplet");
+    refused(with_switches([](nlohmann::json& s) { s.erase("never_clean_when_incomplete"); }),
+            "scoring table: missing switch: switches.never_clean_when_incomplete");
+    refused(with_switches([](nlohmann::json& s) { s["never_clean_when_incomplete"] = 1; }),
+            "scoring table: switch is not true or false: switches.never_clean_when_incomplete");
+    refused(with_switches([](nlohmann::json& s) { s.erase("signature"); }),
+            "scoring table: missing switch: switches.signature");
+    refused(with_switches([](nlohmann::json& s) { s["signature"]["verify_every_entri"] = true; }),
+            "scoring table: unknown switch: switches.signature.verify_every_entri");
+    refused(with_switches([](nlohmann::json& s) { s["signature"].erase("require_second_check"); }),
+            "scoring table: missing switch: switches.signature.require_second_check");
+    refused(with_switches([](nlohmann::json& s) { s["signature"]["accept_md5"] = "false"; }),
+            "scoring table: switch is not true or false: switches.signature.accept_md5");
+    refused(with_switches([](nlohmann::json& s) { s["signature"] = true; }),
+            "scoring table: not an object: switches.signature");
+    {
+        nlohmann::json j = nlohmann::json::parse(table_text());
+        j.erase("switches");
+        refused(j.dump(), "scoring table: missing or not an object: switches");
+    }
 }

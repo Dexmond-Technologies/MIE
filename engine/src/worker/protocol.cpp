@@ -90,6 +90,14 @@ std::string encode_job(const Job& job, std::string& error) {
     total += job.scoring_json.size();
     sections.push_back(section_record("reputation", "reputation", "", job.reputation_json));
     total += job.reputation_json.size();
+    if (!job.trusted_publishers_json.empty()) {
+        sections.push_back(section_record("trusted_publishers", "trusted_publishers", "", job.trusted_publishers_json));
+        total += job.trusted_publishers_json.size();
+    }
+    if (!job.roots_pem.empty()) {
+        sections.push_back(section_record("roots", "roots", "", job.roots_pem));
+        total += job.roots_pem.size();
+    }
     for (const rules::RuleSource& rule : job.rules) {
         json record = section_record("rule", rule.file, rule.name_space, rule.text);
         record["readable"] = rule.readable;
@@ -123,6 +131,8 @@ std::string encode_job(const Job& job, std::string& error) {
     out.append(header_text);
     out.append(job.scoring_json);
     out.append(job.reputation_json);
+    out.append(job.trusted_publishers_json);  // empty when its section is absent
+    out.append(job.roots_pem);
     for (const rules::RuleSource& rule : job.rules) {
         out.append(rule.text);
     }
@@ -178,7 +188,7 @@ bool decode_job(std::span<const std::uint8_t> bytes, Job& out, std::string& erro
     }
     job.use_reputation = reputation_flag->get<bool>();
     const auto sections = header.find("sections");
-    if (sections == header.end() || !sections->is_array() || sections->size() > kMaxRuleFiles + 2) {
+    if (sections == header.end() || !sections->is_array() || sections->size() > kMaxRuleFiles + 4) {
         error = "job: the list of sections is missing or too long";
         return false;
     }
@@ -186,6 +196,8 @@ bool decode_job(std::span<const std::uint8_t> bytes, Job& out, std::string& erro
     std::size_t offset = prefix + header_length;
     bool have_scoring = false;
     bool have_reputation = false;
+    bool have_trusted_publishers = false;
+    bool have_roots = false;
     for (const json& record : *sections) {
         if (!record.is_object() || !only_keys(record, {"kind", "name", "namespace", "size", "sha256", "readable"}, error)) {
             if (error.empty()) {
@@ -223,6 +235,12 @@ bool decode_job(std::span<const std::uint8_t> bytes, Job& out, std::string& erro
         } else if (kind == "reputation" && !have_reputation) {
             job.reputation_json = std::move(data);
             have_reputation = true;
+        } else if (kind == "trusted_publishers" && !have_trusted_publishers) {
+            job.trusted_publishers_json = std::move(data);
+            have_trusted_publishers = true;
+        } else if (kind == "roots" && !have_roots) {
+            job.roots_pem = std::move(data);
+            have_roots = true;
         } else if (kind == "rule") {
             rules::RuleSource rule;
             rule.file = std::move(name);
@@ -274,7 +292,7 @@ bool job_sections_length(std::span<const std::uint8_t> header_text, std::size_t&
         return false;
     }
     const auto sections = header.find("sections");
-    if (sections == header.end() || !sections->is_array() || sections->size() > kMaxRuleFiles + 2) {
+    if (sections == header.end() || !sections->is_array() || sections->size() > kMaxRuleFiles + 4) {
         error = "job: the list of sections is missing or too long";
         return false;
     }

@@ -46,14 +46,14 @@ def cli(endpoint, *args, timeout=30):
 def stage_data(target):
     """data/ as engine/packaging/stage.py lays it out, from the repository's files."""
     os.makedirs(os.path.join(target, 'rules'))
-    shutil.copyfile(os.path.join(REPO, 'engine', 'data', 'scoring.reference.json'), os.path.join(target, 'scoring.json'))
+    shutil.copyfile(os.path.join(REPO, 'engine', 'data', 'scoring.stage1.json'), os.path.join(target, 'scoring.json'))
     shutil.copyfile(os.path.join(REPO, 'data', 'reputation.json'), os.path.join(target, 'reputation.json'))
     shutil.copyfile(os.path.join(REPO, 'config', 'trusted_publishers.json'),
                     os.path.join(target, 'trusted_publishers.json'))
     os.makedirs(os.path.join(target, 'trust'))
     shutil.copyfile(os.path.join(REPO, 'trust', 'authenticode_roots.pem'),
                     os.path.join(target, 'trust', 'authenticode_roots.pem'))
-    rules = os.path.join(REPO, 'rules')
+    rules = os.path.join(REPO, 'engine', 'data', 'rules-stage1')
     for name in sorted(os.listdir(rules)):
         if name.endswith(('.yar', '.yara')) and os.path.isfile(os.path.join(rules, name)):
             shutil.copyfile(os.path.join(rules, name), os.path.join(target, 'rules', name))
@@ -182,7 +182,7 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
             check('status answers', code == 0, f'(exit {code}: {err})')
             check('status says the engine is ready, with the rules ON and the approved reputation list',
                   status.get('engine') == 'ready' and status.get('monitoring') is False and status.get('rules') == 'ON'
-                  and len(status.get('rules_sha256', '')) == 64 and status.get('profile') in ('parity', 'stage1')
+                  and len(status.get('rules_sha256', '')) == 64 and status.get('profile') == 'stage1'
                   and status.get('reputation_sha256') == APPROVED_REPUTATION_SHA256, f'({status})')
 
             files = os.path.join(tmp, 'files')

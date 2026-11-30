@@ -270,6 +270,17 @@ bool load_release_config(const std::filesystem::path& data_dir, Config& out, std
         }
         files.emplace("rules/" + rule.file, rule.text);
     }
+    // Design 7b: the parity profile never ships. Checked before the pins so that this refusal
+    // has its own message (the pins of a release refuse any other table anyway).
+    ScoringTable table;
+    if (!load_scoring_table(config.scoring_json, table, error)) {
+        return false;
+    }
+    if (table.profile != "stage1") {
+        error = "the scoring table's profile is \"" + printable(table.profile, 40) +
+                "\": only the stage 1 profile is shipped (design 7b)";
+        return false;
+    }
     if (!mie::data::check(files, error)) {
         return false;
     }
@@ -306,6 +317,8 @@ Host::Host(Config config, HostOptions options) : config_(std::move(config)), opt
         job.use_reputation = config_.use_reputation;
         job.scoring_json = config_.scoring_json;
         job.reputation_json = config_.reputation_json;
+        job.trusted_publishers_json = config_.trusted_publishers_json;
+        job.roots_pem = config_.roots_pem;
         job.rules = config_.rules;
         preparation_ = encode_job(job, preparation_error_);
         preparation_sha256_ = preparation_.empty()
@@ -423,6 +436,8 @@ void Host::set_config(Config config) {
         job.use_reputation = config_.use_reputation;
         job.scoring_json = config_.scoring_json;
         job.reputation_json = config_.reputation_json;
+        job.trusted_publishers_json = config_.trusted_publishers_json;
+        job.roots_pem = config_.roots_pem;
         job.rules = config_.rules;
         preparation_ = encode_job(job, preparation_error_);
         preparation_sha256_ = preparation_.empty()
@@ -703,6 +718,8 @@ bool Host::describe_one_shot(Description& out, std::string& error) {
     job.use_reputation = config_.use_reputation;
     job.scoring_json = config_.scoring_json;
     job.reputation_json = config_.reputation_json;
+    job.trusted_publishers_json = config_.trusted_publishers_json;
+    job.roots_pem = config_.roots_pem;
     job.rules = config_.rules;
     const sandbox::ChildResult child = run(job, nullptr, error);
     if (child.end != sandbox::ChildResult::End::Exited || child.exit_code != kExitOk) {
@@ -889,6 +906,8 @@ JobOutcome Host::scan_one_shot(io::File& file, const std::string& display_name) 
     job.test_fault = options_.test_fault;
     job.scoring_json = config_.scoring_json;
     job.reputation_json = config_.reputation_json;
+    job.trusted_publishers_json = config_.trusted_publishers_json;
+    job.roots_pem = config_.roots_pem;
     job.rules = config_.rules;
 
     std::string error;

@@ -86,5 +86,18 @@
     "MAX_ARCHIVE_DEPTH": 3,
     "MALICIOUS_FLOOR": 70
   },
-  "alert_threshold": 30
+  "alert_threshold": 30,
+  "switches": {
+    "never_clean_when_incomplete": false,
+    "signature": {
+      "verify_every_entry": false,
+      "accept_unread_fields": true,
+      "signer_by_second_lookup": true,
+      "accept_long_lengths": true,
+      "accept_md5": true,
+      "accept_malformed_page_hashes": true,
+      "accept_leftovers": true,
+      "require_second_check": false
+    }
+  }
 }

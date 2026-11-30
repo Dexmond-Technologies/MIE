@@ -60,12 +60,15 @@
 #include <nlohmann/json.hpp>
 
 #include "mie/channel/frame.hpp"
+#include "mie/data_pins.hpp"
 #include "mie/engine.hpp"
 #include "mie/hash.hpp"
 #include "mie/result.hpp"
 #include "mie/rules.hpp"
 #include "mie/sandbox.hpp"
 #include "mie/scoring.hpp"
+#include "mie/signature.hpp"
+#include "mie/signature_adapter.hpp"
 #include "mie/version.hpp"
 #include "mie/worker.hpp"
 
@@ -289,6 +292,9 @@ struct Prepared {
     std::unique_ptr<mie::rules::RuleSet> rules;
     std::string reputation_json;
     mie::UnavailableSignatureVerifier no_signatures;
+    // The publisher cap's verifier: built only when the job carries the trust data (the service's
+    // checked Config strings; never a path), with the options of the table's profile record.
+    std::unique_ptr<mie::AuthenticodeSignatureVerifier> signatures;
     std::unique_ptr<mie::Engine> engine;
     bool usable = false;
     std::string why_unusable;
@@ -305,8 +311,33 @@ std::unique_ptr<Prepared> prepare(mie::worker::Job& job) {
     prepared->reputation_json = std::move(job.reputation_json);
     mie::EngineOptions options;
     options.use_reputation = job.use_reputation;
+    const mie::SignatureVerifier* verifier = &prepared->no_signatures;
+    if (prepared->table_ok) {
+        options.never_clean_when_incomplete = prepared->table.switches.never_clean_when_incomplete;
+        if (!job.roots_pem.empty() && !job.trusted_publishers_json.empty()) {
+            const mie::SignatureSwitches& from = prepared->table.switches.signature;
+            mie::signature::Options signature_options;
+            signature_options.verify_every_entry = from.verify_every_entry;
+            signature_options.accept_unread_fields = from.accept_unread_fields;
+            signature_options.signer_by_second_lookup = from.signer_by_second_lookup;
+            signature_options.accept_long_lengths = from.accept_long_lengths;
+            signature_options.accept_md5 = from.accept_md5;
+            signature_options.accept_malformed_page_hashes = from.accept_malformed_page_hashes;
+            signature_options.accept_leftovers = from.accept_leftovers;
+            signature_options.require_second_check = from.require_second_check;
+            signature_options.roots_pem = std::move(job.roots_pem);
+            signature_options.roots_loaded = true;
+            // verify() checks the roots' bytes against this, the hash pinned into the build.
+            signature_options.pinned_sha256 = std::string(mie::data::pinned_sha256("trust/authenticode_roots.pem"));
+            signature_options.policy = mie::signature::load_policy(job.trusted_publishers_json);
+            // core.py: the cap needs the publisher in the same list (signature.trusted_publishers()).
+            options.trusted_publishers = signature_options.policy.publishers;
+            prepared->signatures = std::make_unique<mie::AuthenticodeSignatureVerifier>(std::move(signature_options));
+            verifier = prepared->signatures.get();
+        }
+    }
     prepared->engine = std::make_unique<mie::Engine>(prepared->table, *prepared->rules, prepared->reputation_json,
-                                                     options, &prepared->no_signatures);
+                                                     options, verifier);
     prepared->usable = prepared->table_ok && prepared->engine->usable(prepared->why_unusable);
     if (!prepared->table_ok) {
         prepared->why_unusable = "scoring table: " + prepared->table_error;

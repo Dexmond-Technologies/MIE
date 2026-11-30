@@ -107,6 +107,9 @@ struct Job {
     std::string scoring_json;
     std::string reputation_json;
     std::vector<rules::RuleSource> rules;  // readable ones carry their text
+    // The publisher cap's trust data (Config's checked strings; empty: no cap). Optional sections.
+    std::string trusted_publishers_json;
+    std::string roots_pem;
 };
 
 // The bytes of a job. Empty with `error` set if the job breaks a limit.

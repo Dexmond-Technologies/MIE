@@ -114,41 +114,50 @@ macro(mie_pin_data name source_relative)
          "  {\"path\": \"${name}\", \"sha256\": \"${mie_pin_digest}\", \"source\": \"${source_relative}\"}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MIE_REPO_ROOT_SLASHES}/${source_relative}")
 endmacro()
-mie_pin_data("scoring.json" "engine/data/scoring.reference.json")
+# What ships is the STAGE 1 profile (design 7b; the parity profile never ships): its table and
+# its own rule folder. The parity tests keep reading engine/data/scoring.reference.json and rules/.
+set(MIE_SHIPPED_TABLE "engine/data/scoring.stage1.json")
+set(MIE_SHIPPED_RULES "engine/data/rules-stage1")
+mie_pin_data("scoring.json" "${MIE_SHIPPED_TABLE}")
 mie_pin_data("reputation.json" "data/reputation.json")
 # The publisher cap's trust data (owner B-4721: the reference's list UNCHANGED; r-01's order step 1a).
 mie_pin_data("trusted_publishers.json" "config/trusted_publishers.json")
 mie_pin_data("trust/authenticode_roots.pem" "trust/authenticode_roots.pem")
-file(GLOB MIE_RULE_FILES RELATIVE "${MIE_REPO_ROOT_SLASHES}/rules" CONFIGURE_DEPENDS
-     "${MIE_REPO_ROOT_SLASHES}/rules/*.yar" "${MIE_REPO_ROOT_SLASHES}/rules/*.yara")
-list(SORT MIE_RULE_FILES)
-list(REMOVE_ITEM MIE_RULE_FILES "auto_generated.yar")
-if(NOT MIE_RULE_FILES)
-  message(FATAL_ERROR "no rule file under ${MIE_REPO_ROOT_SLASHES}/rules: nothing to pin")
-endif()
 # The pinned rule files must be exactly what rules::collect_rule_sources loads (S3-C1). It also
 # loads files BELOW the top level (any folder except one named "proposed"), and of two files
 # with one name space it keeps one. Neither is pinned here, so either stops the configuration
-# instead of leaving a loaded rule file out of the release.
-file(GLOB_RECURSE MIE_ALL_RULE_FILES RELATIVE "${MIE_REPO_ROOT_SLASHES}/rules" CONFIGURE_DEPENDS
-     "${MIE_REPO_ROOT_SLASHES}/rules/*.yar" "${MIE_REPO_ROOT_SLASHES}/rules/*.yara")
-foreach(mie_rule IN LISTS MIE_ALL_RULE_FILES)
-  if(mie_rule MATCHES "/" AND NOT mie_rule MATCHES "(^|/)proposed/")
-    message(FATAL_ERROR "rules/${mie_rule}: the rules engine would load this file, but the release pins only "
-                        "top-level rule files; move it to the top level or into proposed/")
+# instead of leaving a loaded rule file out of the release. Checked on both rule folders.
+foreach(mie_rule_dir IN ITEMS "rules" "${MIE_SHIPPED_RULES}")
+  file(GLOB mie_top RELATIVE "${MIE_REPO_ROOT_SLASHES}/${mie_rule_dir}" CONFIGURE_DEPENDS
+       "${MIE_REPO_ROOT_SLASHES}/${mie_rule_dir}/*.yar" "${MIE_REPO_ROOT_SLASHES}/${mie_rule_dir}/*.yara")
+  list(REMOVE_ITEM mie_top "auto_generated.yar")
+  if(NOT mie_top)
+    message(FATAL_ERROR "no rule file under ${MIE_REPO_ROOT_SLASHES}/${mie_rule_dir}")
   endif()
-endforeach()
-foreach(mie_rule IN LISTS MIE_RULE_FILES)
-  if(mie_rule MATCHES "\\.yara$")
-    string(REGEX REPLACE "\\.yara$" ".yar" mie_twin "${mie_rule}")
-    if(mie_twin IN_LIST MIE_RULE_FILES)
-      message(FATAL_ERROR "rules/${mie_rule} and rules/${mie_twin} share one name space; the rules engine keeps "
-                          "only one of them")
+  file(GLOB_RECURSE mie_all RELATIVE "${MIE_REPO_ROOT_SLASHES}/${mie_rule_dir}" CONFIGURE_DEPENDS
+       "${MIE_REPO_ROOT_SLASHES}/${mie_rule_dir}/*.yar" "${MIE_REPO_ROOT_SLASHES}/${mie_rule_dir}/*.yara")
+  foreach(mie_rule IN LISTS mie_all)
+    if(mie_rule MATCHES "/" AND NOT mie_rule MATCHES "(^|/)proposed/")
+      message(FATAL_ERROR "${mie_rule_dir}/${mie_rule}: the rules engine would load this file, but the release "
+                          "pins only top-level rule files; move it to the top level or into proposed/")
     endif()
-  endif()
+  endforeach()
+  foreach(mie_rule IN LISTS mie_top)
+    if(mie_rule MATCHES "\\.yara$")
+      string(REGEX REPLACE "\\.yara$" ".yar" mie_twin "${mie_rule}")
+      if(mie_twin IN_LIST mie_top)
+        message(FATAL_ERROR "${mie_rule_dir}/${mie_rule} and ${mie_rule_dir}/${mie_twin} share one name space; "
+                            "the rules engine keeps only one of them")
+      endif()
+    endif()
+  endforeach()
 endforeach()
+file(GLOB MIE_RULE_FILES RELATIVE "${MIE_REPO_ROOT_SLASHES}/${MIE_SHIPPED_RULES}" CONFIGURE_DEPENDS
+     "${MIE_REPO_ROOT_SLASHES}/${MIE_SHIPPED_RULES}/*.yar" "${MIE_REPO_ROOT_SLASHES}/${MIE_SHIPPED_RULES}/*.yara")
+list(SORT MIE_RULE_FILES)
+list(REMOVE_ITEM MIE_RULE_FILES "auto_generated.yar")
 foreach(mie_rule IN LISTS MIE_RULE_FILES)
-  mie_pin_data("rules/${mie_rule}" "rules/${mie_rule}")
+  mie_pin_data("rules/${mie_rule}" "${MIE_SHIPPED_RULES}/${mie_rule}")
 endforeach()
 configure_file(src/core/data_pins.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/data_pins.inc" @ONLY)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/data_pins.json" "[\n${MIE_DATA_PIN_JSON}\n]\n")
@@ -226,12 +235,12 @@ if(MIE_WITH_RULES)
 
   # The shipped worker: no arguments, no test switch.
   add_executable(mie-worker src/worker/main.cpp)
-  target_link_libraries(mie-worker PRIVATE mie_engine mie_worker_protocol mie_sandbox mie_channel)
+  target_link_libraries(mie-worker PRIVATE mie_engine mie_worker_protocol mie_sandbox mie_channel mie_signature)
 
   # The same source with the test hooks: NEVER installed, NEVER packaged; only tests start it.
   add_executable(mie-worker-testhooks src/worker/main.cpp)
   target_compile_definitions(mie-worker-testhooks PRIVATE MIE_WORKER_TEST_HOOKS=1)
-  target_link_libraries(mie-worker-testhooks PRIVATE mie_engine mie_worker_protocol mie_sandbox mie_channel)
+  target_link_libraries(mie-worker-testhooks PRIVATE mie_engine mie_worker_protocol mie_sandbox mie_channel mie_signature)
 
   # Test runner: the table of mie-parity-run, every scan through a confined worker.
   add_executable(mie-worker-run src/worker/worker_run.cpp)
@@ -321,6 +330,7 @@ if(MIE_BUILD_TESTS)
   )
   target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive LibLZMA::LibLZMA Catch2::Catch2WithMain Threads::Threads)
   target_compile_definitions(mie_tests PRIVATE "MIE_SCORING_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.reference.json\"")
+  target_compile_definitions(mie_tests PRIVATE "MIE_STAGE1_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.stage1.json\"")
   target_compile_definitions(mie_tests PRIVATE "MIE_REPO_ROOT_DIR=\"${MIE_REPO_ROOT_SLASHES}\"")
   if(MIE_WITH_RULES)
     # The release loader (S3-C2) lives with the worker host, which exists only with the rules engine.
