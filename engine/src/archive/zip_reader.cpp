@@ -395,6 +395,10 @@ void extract_zip(View file, Sink& sink) {
     for (std::size_t index = 0; index < std::min(limit, dir.entries.size()); ++index) {
         const Entry& entry = dir.entries[index];
         if (!entry.name.empty() && entry.name.back() == '/') continue;  // ZipInfo.is_dir()
+        if (options.skip_encrypted_members && (entry.flags & 0x01) != 0) {  // D-5 (F-20)
+            sink.reasons.push_back("encrypted member: " + entry.name);
+            continue;
+        }
         if (entry.file_size > Num(options.max_member_bytes)) {
             sink.reasons.push_back("member over size limit: " + entry.name);
             continue;

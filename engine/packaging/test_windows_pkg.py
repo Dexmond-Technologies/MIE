@@ -55,6 +55,30 @@ def record(case_id: str, status: str, detail: str) -> None:
     results.append((case_id, status, detail))
 
 
+def p2_1_through(mie_cmd: list, env=None) -> tuple[bool, str]:
+    """P2-1 (D-5) through the INSTALLED release programs: every unopened container format is named
+    (container_not_unpacked) and not fully scanned; zip and tar.gz are opened."""
+    import tempfile as _tempfile
+    from p2_1_samples import check_results, make_samples
+    with _tempfile.TemporaryDirectory(prefix="mie-p21-") as folder:
+        expected = make_samples(folder)
+        done = subprocess.run([*mie_cmd, "--json", "scan", folder], capture_output=True, text=True, env=env,
+                              timeout=600)
+    results = {}
+    for line in done.stdout.splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        result = record.get("result") or {}
+        results[Path(record.get("path", "")).name] = {
+            "categories": sorted({f.get("category") for f in result.get("findings", [])}),
+            "descriptions": [f.get("description", "") for f in result.get("findings", [])],
+            "state": result.get("state"),
+        }
+    problems = check_results(expected, results)
+    return not problems, (f"{len(expected)} samples; problems: {problems}" if problems else f"{len(expected)} samples as expected")
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -531,6 +555,12 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
         svc.kill()
         svc.wait(timeout=10)
         return False, f"MIE's own files: {own_detail}", None
+    p21_ok, p21_detail = p2_1_through([str(mie_exe)], env)
+    print(f"P2-1 through the installed programs: {p21_detail}", flush=True)
+    if not p21_ok:
+        svc.kill()
+        svc.wait(timeout=10)
+        return False, f"P2-1: {p21_detail}", None
 
     return (
         True,

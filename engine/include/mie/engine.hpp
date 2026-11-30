@@ -72,6 +72,9 @@ struct EngineOptions {
     bool d11_exact_api_positions = false;
     // D-4 (F-10): no "entry point is zero" anomaly for a DLL.
     bool d4_no_dll_zero_entry = false;
+    // D-5 (R-5, F-2, F-4 data, F-11 done differently, F-12, F-20, P2-1): no blind zone up to the
+    // hard size; unopened containers named and not fully scanned.
+    bool d5_whole_file = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

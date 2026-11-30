@@ -165,10 +165,30 @@ def main():
                 ('batch positive 2', b'reg add HKCU\\Run & schtasks /create /tn x'),
                 ('batch negative 1', b'netsh firewall show state'),
             ]),
-            ('suspicious_behavior.yar', 'PowerShell_Encoded_Command', None, [
+            ('suspicious_behavior.yar', 'PowerShell_Encoded_Command', '''rule PowerShell_Encoded_Command
+{
+    meta:
+        description = "PowerShell with encoded/hidden command indicators"
+        severity = "high"
+        author = "DEXMOND MIE"
+    strings:
+        $ps1 = "powershell" ascii wide nocase
+        $ps2 = "pwsh" ascii wide nocase
+        $enc1 = "-encodedcommand" ascii wide nocase
+        $enc2 = "-enc " ascii wide nocase
+        $enc3 = "/enc " ascii wide nocase
+        $hidden1 = "-windowstyle hidden" ascii wide nocase
+        $hidden2 = "-w hidden" ascii wide nocase
+        $bypass1 = "-executionpolicy bypass" ascii wide nocase
+        $bypass2 = "-ep bypass" ascii wide nocase
+    condition:
+        any of ($ps*) and any of ($enc*, $hidden*, $bypass*)
+}
+''', [
                 ('ps positive enc', b'PowerShell -EncodedCommand SQBFAFgA'),
                 ('ps positive hidden', b'powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass'),
-                ('ps positive short', b'powershell -enc ZQBjAGgAbwA='),
+                ('ps positive short', b'pwsh /enc ZQBjAGgAbwA='),
+                ('ps positive utf16', 'pwsh -w hidden -ep bypass'.encode('utf-16-le')),
                 ('ps negative plain', b'powershell Get-Date'),
                 ('ps negative no ps', b'cmd -encodedcommand AAAA'),
             ]),

@@ -52,6 +52,7 @@ PROBE = sys.argv[1]
 REPO = sys.argv[2]
 # Optional (builds with the rules engine): mie-parity-run, for D-24's Linux half (reviewer's T-2).
 PARITY_RUN = sys.argv[3] if len(sys.argv) > 3 else None
+EXTRA = {}  # inputs built by build_cases() that are not named cases
 sys.path.insert(0, REPO)
 
 from cryptography import x509  # noqa: E402
@@ -180,8 +181,9 @@ def signer_info(identity, digest, attrs):
 
 
 # ----------------------------------------------------------------------------- executables
-def make_pe(plus=True, fill=0x41):
-    """A minimal executable image: headers of 0x200 bytes and one section of 0x200 bytes."""
+def make_pe(plus=True, fill=0x41, section_bytes=0x200):
+    """A minimal executable image: headers of 0x200 bytes and one section of `section_bytes` bytes
+    (a multiple of 0x200; D-5's test uses one over 32 MiB)."""
     optional_size = 240 if plus else 224
     dos = bytearray(0x80)
     dos[0:2] = b'MZ'
@@ -191,14 +193,15 @@ def make_pe(plus=True, fill=0x41):
     struct.pack_into('<H', optional, 0, 0x20B if plus else 0x10B)
     struct.pack_into('<I', optional, 16, 0x1000)                    # entry point
     struct.pack_into('<II', optional, 32, 0x1000, 0x200)            # section and file alignment
-    struct.pack_into('<I', optional, 56, 0x2000)                    # size of image
+    struct.pack_into('<I', optional, 56, 0x1000 + ((section_bytes + 0xFFF) & ~0xFFF))  # size of image
     struct.pack_into('<I', optional, 60, 0x200)                     # size of headers
     struct.pack_into('<H', optional, 68, 3)                         # subsystem
     struct.pack_into('<I', optional, 108 if plus else 92, 16)       # number of directories
-    section = struct.pack('<8sIIIIIIHHI', b'.text', 0x200, 0x1000, 0x200, 0x200, 0, 0, 0, 0, 0x60000020)
+    section = struct.pack('<8sIIIIIIHHI', b'.text', section_bytes, 0x1000, section_bytes, 0x200, 0, 0, 0, 0,
+                          0x60000020)
     headers = bytes(dos) + b'PE\0\0' + coff + bytes(optional) + section
     assert len(headers) <= 0x200
-    return headers.ljust(0x200, b'\0') + bytes([fill]) * 0x200
+    return headers.ljust(0x200, b'\0') + bytes([fill]) * section_bytes
 
 
 def layout(pe):
@@ -423,6 +426,8 @@ def build_cases():
         return attach(image, [authenticode_blob(image, who, extra, **kw)])
 
     good = signed(pe, leaf, [inter])
+    # D-5 (§25.2): a signed program over 32 MiB, kept apart from the named cases (its size).
+    EXTRA['big_signed'] = signed(make_pe(section_bytes=33 * 1024 * 1024), leaf, [inter])
     add('valid_sha256', good, 'valid', True)
     add('valid_sha1_digest', signed(pe, leaf, [inter], digest='sha1'), 'valid', True)
     add('valid_pe32', signed(pe32, leaf, [inter]), 'valid', True)
@@ -1019,6 +1024,43 @@ def d24_part(signed_pe, tmp, roots_path, pinned, policy_path):
     return hard
 
 
+def d5_big_part(big, tmp, roots_path, pinned, policy_path):
+    """D-5 (reviewer's §25.2): a test-signed allowed program of over 32 MiB is checked and capped by
+    the engine with the stage 1 table, and not checked with the parity table (the reference's skip).
+    Linux: REQUIRED. Windows: printed (WinVerifyTrust does not know the test root)."""
+    hard = []
+    print('--- D-5: the signature check of a file over 32 MiB ---')
+    if not PARITY_RUN or big is None:
+        print('NOT RUN  D-5 large signed file: mie-parity-run not given (not the ctest run of a rules build)')
+        return hard
+    corpus = os.path.join(tmp, 'd5big')
+    os.mkdir(corpus)
+    with open(os.path.join(corpus, 'big.exe'), 'wb') as f:
+        f.write(big)
+    data = os.path.join(REPO, 'engine', 'data')
+    caps = {}
+    for label, table, rules in (('stage1', 'scoring.stage1.json', os.path.join(data, 'rules-stage1')),
+                                ('parity', 'scoring.reference.json', os.path.join(REPO, 'rules'))):
+        out, details = os.path.join(tmp, f'd5-{label}.jsonl'), os.path.join(tmp, f'd5-{label}.details.jsonl')
+        done = subprocess.run([PARITY_RUN, '--corpus', corpus, '--out', out, '--details', details, '--rules', rules,
+                               '--reputation', os.path.join(REPO, 'data', 'reputation.json'),
+                               '--scoring', os.path.join(data, table), '--signature-roots', roots_path,
+                               '--signature-pin', pinned, '--signature-policy', policy_path],
+                              capture_output=True, timeout=900)
+        if done.returncode != 0:
+            return [f'D-5 large signed file: mie-parity-run ({label}) failed: {done.stderr[-400:]!r}']
+        with open(details, encoding='utf-8') as f:
+            line = json.loads(next(x for x in f if x.strip()))
+        caps[label] = any(x['category'] == 'signature_cap' for x in line['findings'])
+    print(f"D-5 large signed file ({len(big)} bytes): capped in stage 1 {caps['stage1']}, in parity {caps['parity']}")
+    if os.name != 'nt':
+        ok = caps['stage1'] and not caps['parity']
+        print(f"{'PASS' if ok else 'FAIL'}  D-5: a signed file over 32 MiB is checked and capped in stage 1 only")
+        if not ok:
+            hard.append(f'D-5 large signed file: caps {caps}')
+    return hard
+
+
 def main():
     from dexmond_mie import signature as ref
     cases, variants, roots_pem, policy, mutations = build_cases()
@@ -1319,6 +1361,7 @@ def main():
                 hard.append(f'SC-L1: the control valid_sha256 does not keep the cap with an agreeing second check: '
                             f'{c_line!r}')
         hard.extend(d24_part(dict(inputs)['valid_sha256'], tmp, roots_path, pinned, policy_path))
+        hard.extend(d5_big_part(EXTRA.get('big_signed'), tmp, roots_path, pinned, policy_path))
 
     print(f'seed {SEED}; named cases {len(cases)}; damaged variants {len(variants)}')
     print('reference statuses over all inputs:', json.dumps(counts, sort_keys=True))

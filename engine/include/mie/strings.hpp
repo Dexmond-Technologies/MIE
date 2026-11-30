@@ -46,13 +46,15 @@ struct ScanOptions {
     // import-name span, each suspicious-API MATCH whose exact position is such a span is dropped
     // (the reference drops only a run that is exactly a span).
     bool exact_api_positions = false;
+    // D-5 (F-2): the powershell token also as "/enc..." after white space, and no token ends in '/'.
+    bool slash_enc = false;
 };
 
 Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& skip_api_spans = {},
                 const ScanOptions& options = ScanOptions{});
 
 // The matchers on one run of text, exposed for tests.
-bool has_powershell(std::span<const char> text);
+bool has_powershell(std::span<const char> text, bool slash_enc = false);
 bool has_suspicious_api(std::span<const char> text);
 // D-11: the suspicious-API matches of `text` as Python's finditer gives them for the reference's
 // pattern (leftmost, case-insensitive, non-overlapping), as (offset, offset + length) in `text`.

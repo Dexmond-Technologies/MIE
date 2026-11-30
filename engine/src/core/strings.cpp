@@ -53,7 +53,10 @@ bool contains_nocase(std::span<const char> text, std::string_view needle) {
 // One or two dashes not preceded by a word character or a dash; "enc" followed by any
 // prefix of "odedcommand"; then not a word character and not a dash. Only the longest
 // matching prefix can satisfy the last condition (a shorter one is followed by a letter).
-bool enc_token_at(std::span<const char> text, std::size_t after_dashes) {
+// D-5 (F-2, the fix branch's utils.py at 79561d1):
+//   (?:(?<![\w-])--?|(?<=\s)/)enc(?:o(?:d(...)?)?)?(?![\w/-])
+// adds "/enc..." after white space, and '/' ends no token.
+bool enc_token_at(std::span<const char> text, std::size_t after_dashes, bool slash_enc) {
     const std::string_view rest = MIE_INTERNAL_STR("odedcommand");
     if (!at_nocase(text, after_dashes, MIE_INTERNAL_STR("enc"))) {
         return false;
@@ -64,11 +67,16 @@ bool enc_token_at(std::span<const char> text, std::size_t after_dashes) {
         ++pos;
         ++k;
     }
-    return pos == text.size() || !(word(text[pos]) || text[pos] == '-');
+    return pos == text.size() || !(word(text[pos]) || text[pos] == '-' || (slash_enc && text[pos] == '/'));
 }
 
-bool has_enc_token(std::span<const char> text) {
+bool white(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+
+bool has_enc_token(std::span<const char> text, bool slash_enc) {
     for (std::size_t s = 0; s < text.size(); ++s) {
+        if (slash_enc && text[s] == '/' && s > 0 && white(text[s - 1]) && enc_token_at(text, s + 1, true)) {
+            return true;
+        }
         if (text[s] != '-') {
             continue;
         }
@@ -76,10 +84,10 @@ bool has_enc_token(std::span<const char> text) {
             continue;
         }
         // "--?": two dashes first, then one.
-        if (s + 1 < text.size() && text[s + 1] == '-' && enc_token_at(text, s + 2)) {
+        if (s + 1 < text.size() && text[s + 1] == '-' && enc_token_at(text, s + 2, slash_enc)) {
             return true;
         }
-        if (enc_token_at(text, s + 1)) {
+        if (enc_token_at(text, s + 1, slash_enc)) {
             return true;
         }
     }
@@ -88,9 +96,9 @@ bool has_enc_token(std::span<const char> text) {
 
 }  // namespace
 
-bool has_powershell(std::span<const char> text) {
+bool has_powershell(std::span<const char> text, bool slash_enc) {
     return contains_nocase(text, MIE_INTERNAL_STR("powershell")) ||
-           contains_nocase(text, MIE_INTERNAL_STR("pwsh")) || has_enc_token(text);
+           contains_nocase(text, MIE_INTERNAL_STR("pwsh")) || has_enc_token(text, slash_enc);
 }
 
 bool has_suspicious_api(std::span<const char> text) {
@@ -203,7 +211,7 @@ Indicators scan(std::span<const std::uint8_t> data, const std::vector<Span>& ski
 
     const auto apply = [&](std::span<const char> text, bool counts_for_api) {
         ++found.string_count;
-        if (!found.powershell && has_powershell(text)) found.powershell = true;
+        if (!found.powershell && has_powershell(text, options.slash_enc)) found.powershell = true;
         if (!found.b64_executable &&
             (options.fixed_b64_executable ? has_b64_executable_fixed(text) : has_b64_executable(text))) {
             found.b64_executable = true;

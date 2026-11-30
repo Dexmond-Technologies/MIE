@@ -24,13 +24,17 @@ rule PowerShell_Encoded_Command
     strings:
         // One-letter character classes prevent this rule file from self-matching;
         // matched byte sequences are identical (verified by engine/tests/rules_equality_d2.py).
-        $ps = /powershel[l]/ ascii nocase
-        $enc1 = /-encodedcomman[d]/ ascii nocase
-        $enc2 = /-en[c] / ascii nocase
-        $hidden = /-windowstyle hidde[n]/ ascii nocase
-        $bypass = /-executionpolicy bypas[s]/ ascii nocase
+        $ps1 = /powershel[l]/ ascii wide nocase
+        $ps2 = /pws[h]/ ascii wide nocase
+        $enc1 = /-encodedcomman[d]/ ascii wide nocase
+        $enc2 = /-en[c] / ascii wide nocase
+        $enc3 = /\/en[c] / ascii wide nocase
+        $hidden1 = /-windowstyle hidde[n]/ ascii wide nocase
+        $hidden2 = /-w hidde[n]/ ascii wide nocase
+        $bypass1 = /-executionpolicy bypas[s]/ ascii wide nocase
+        $bypass2 = /-ep bypas[s]/ ascii wide nocase
     condition:
-        $ps and any of ($enc1, $enc2, $hidden, $bypass)
+        any of ($ps*) and any of ($enc*, $hidden*, $bypass*)
 }
 
 rule Ransomware_Note_Indicators

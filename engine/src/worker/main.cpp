@@ -319,6 +319,7 @@ std::unique_ptr<Prepared> prepare(mie::worker::Job& job) {
         options.d3_imports = prepared->table.switches.d3_imports;
         options.d11_exact_api_positions = prepared->table.switches.d11_exact_api_positions;
         options.d4_no_dll_zero_entry = prepared->table.switches.d4_no_dll_zero_entry;
+        options.d5_whole_file = prepared->table.switches.d5_whole_file;
         if (!job.roots_pem.empty() && !job.trusted_publishers_json.empty()) {
             const mie::SignatureSwitches& from = prepared->table.switches.signature;
             mie::signature::Options signature_options;
@@ -330,6 +331,9 @@ std::unique_ptr<Prepared> prepare(mie::worker::Job& job) {
             signature_options.accept_malformed_page_hashes = from.accept_malformed_page_hashes;
             signature_options.accept_leftovers = from.accept_leftovers;
             signature_options.require_second_check = from.require_second_check;
+            if (prepared->table.switches.d5_whole_file) {  // D-5 (§25.2): every file held in memory
+                signature_options.max_verify_bytes = mie::signature::kMaxVerifyBytesStage1;
+            }
             signature_options.roots_pem = std::move(job.roots_pem);
             signature_options.roots_loaded = true;
             // verify() checks the roots' bytes against this, the hash pinned into the build.

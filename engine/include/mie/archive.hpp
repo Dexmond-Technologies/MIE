@@ -39,6 +39,9 @@ struct Options {
     std::int64_t zip_descriptor_slack = 24;
     std::int64_t max_uncovered_zip_bytes = 4096;
     std::int64_t max_uncovered_tar_header_bytes = 4096;
+    // D-5 (F-20): a zip member flagged encrypted is skipped with the reason "encrypted member:
+    // <name>" and uses no budget (the reference tries it and fails).
+    bool skip_encrypted_members = false;
 
     // Hard ceilings, independent of any size an archive declares. Reaching one ends the
     // work with an explicit reason (error type "HardCeiling"); nothing is guessed.

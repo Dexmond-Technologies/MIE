@@ -1609,7 +1609,7 @@ bool load_roots_file(const std::string& path, Options& options) {
 Result verify(std::span<const std::uint8_t> data, const Options& options) {
     // core.py only verifies a file that fits in the analysed buffer; the caller enforces
     // that. A larger buffer handed in here is refused the same way.
-    if (data.size() > kMaxVerifyBytes) {
+    if (data.size() > options.max_verify_bytes) {
         return make_result("unavailable", "file is bigger than the analysed buffer; signature not checked");
     }
     const Precheck checked = precheck(data);

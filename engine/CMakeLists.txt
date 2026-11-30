@@ -342,6 +342,7 @@ if(MIE_BUILD_TESTS)
     tests/test_second_check.cpp
     tests/test_strings_d1.cpp
     tests/test_strings_d11.cpp
+    tests/test_strings_d5.cpp
     tests/test_transport.cpp
   )
   target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive mie_signature mie_pe_analysis LibLZMA::LibLZMA
@@ -453,5 +454,10 @@ if(MIE_BUILD_TESTS)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/rules_equality_d2.py
                      $<TARGET_FILE:mie-probe> ${MIE_REPO_ROOT})
     set_tests_properties(rules_equality_d2 PROPERTIES TIMEOUT 900)
+    # D-5 (P2-1): every unopened container format is named and not fully scanned in stage 1.
+    add_test(NAME p2_1_cases
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/p2_1_cases.py
+                     $<TARGET_FILE:mie-parity-run> ${MIE_REPO_ROOT})
+    set_tests_properties(p2_1_cases PROPERTIES TIMEOUT 600)
   endif()
 endif()

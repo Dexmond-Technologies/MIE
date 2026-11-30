@@ -178,6 +178,7 @@ int main(int argc, char** argv) {
     options.d3_imports = table.switches.d3_imports;                                    // false in parity
     options.d11_exact_api_positions = table.switches.d11_exact_api_positions;          // false in parity
     options.d4_no_dll_zero_entry = table.switches.d4_no_dll_zero_entry;                // false in parity
+    options.d5_whole_file = table.switches.d5_whole_file;                              // false in parity
     const mie::UnavailableSignatureVerifier no_signatures;
     std::unique_ptr<mie::AuthenticodeSignatureVerifier> signatures;
     if (with_signatures) {
@@ -191,6 +192,9 @@ int main(int argc, char** argv) {
         signature_options.accept_malformed_page_hashes = from.accept_malformed_page_hashes;
         signature_options.accept_leftovers = from.accept_leftovers;
         signature_options.require_second_check = from.require_second_check;
+        if (table.switches.d5_whole_file) {
+            signature_options.max_verify_bytes = mie::signature::kMaxVerifyBytesStage1;
+        }
         if (!mie::signature::load_roots_file(signature_roots, signature_options)) {
             std::fprintf(stderr, "mie-parity-run: %s\n", signature_options.roots_error.c_str());
             return 2;

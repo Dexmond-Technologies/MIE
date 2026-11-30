@@ -182,6 +182,7 @@ strings::ScanOptions strings_options_of(const EngineOptions& options) {
     strings::ScanOptions out;
     out.fixed_b64_executable = options.d1_fixed_b64_executable;
     out.exact_api_positions = options.d11_exact_api_positions;
+    out.slash_enc = options.d5_whole_file;
     return out;
 }
 
@@ -226,6 +227,25 @@ std::string detect_compressed_format(std::span<const std::uint8_t> data) {
     return {};
 }
 
+// D-5 (P2-1): a container format whose contents MIE does not open; empty if none. A zip or tar
+// (also compressed) is opened, so a compressed format counts only when no archive was found.
+std::string unopened_container(std::span<const std::uint8_t> data, bool is_archive) {
+    using namespace std::string_view_literals;
+    if (bytes_at(data, 0, "7z\xbc\xaf\x27\x1c"sv)) return "7z";
+    if (bytes_at(data, 0, "Rar!\x1a\x07"sv)) return "rar";
+    if (bytes_at(data, 0, "MSCF"sv)) return "cab";
+    for (const std::size_t offset : {std::size_t{0x8001}, std::size_t{0x8801}, std::size_t{0x9001}}) {
+        if (bytes_at(data, offset, "CD001"sv)) return "iso";
+    }
+    if (!is_archive) {
+        if (bytes_at(data, 0, "\x1f\x8b"sv)) return "gzip";
+        if (bytes_at(data, 0, "BZh"sv)) return "bzip2";
+        if (bytes_at(data, 0, "\xfd" "7zXZ\x00"sv)) return "xz";
+        if (bytes_at(data, 0, "\x28\xb5\x2f\xfd"sv)) return "zstd";
+    }
+    return {};
+}
+
 bool is_pe_data(std::span<const std::uint8_t> data) {
     if (data.size() < 0x40 || data[0] != 'M' || data[1] != 'Z') {
         return false;
@@ -258,6 +278,7 @@ Engine::Engine(const ScoringTable& table, const rules::RuleSet& rules, std::stri
     }
     // The archive readers get the reference's limits from the same table.
     options_.archive.max_members_per_archive = limit_int("MAX_ARCHIVE_MEMBERS");
+    options_.archive.skip_encrypted_members = options_.d5_whole_file;  // D-5 (F-20)
     options_.archive.max_member_bytes = limit_int("MAX_ARCHIVE_MEMBER_BYTES");
     options_.archive.max_tar_padding = limit_int("MAX_TAR_PADDING");
     options_.archive.zip_descriptor_slack = limit_int("ZIP_DESCRIPTOR_SLACK");
@@ -494,6 +515,13 @@ Engine::Outcome Engine::scan_oversize(std::span<const std::uint8_t> head, std::s
         if (found.b64_executable) {
             scorer.add_finding("b64_executable", "b64_executable pattern in " + name + " window");
         }
+        if (options_.d5_whole_file && found.powershell) {  // D-5 (F-12)
+            scorer.add_finding("suspicious_string",
+                               std::string(MIE_INTERNAL_STR("Suspicious strings (powershell) in ")) + name + " window");
+        }
+        if (options_.d5_whole_file && found.suspicious_api) {  // D-5 (F-12)
+            scorer.add_finding("suspicious_string", "Suspicious strings (suspicious_api) in " + name + " window");
+        }
         if (found.obfuscated_script) {
             scorer.add_finding("obfuscated_script", "obfuscated_script pattern in " + name + " window");
         }
@@ -691,7 +719,8 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
         // --- Signature (core.py:258-272). NOT BUILT: the only verifier says "unavailable".
         // The reference also skips the check when the file is bigger than the buffer. ---
         SignatureResult signature;
-        if (whole_file_in_buffer && verifier_ != nullptr) {
+        // D-5 (§25.2): every file held in memory is checked (the verifier's own limit is raised).
+        if ((whole_file_in_buffer || options_.d5_whole_file) && verifier_ != nullptr) {
             signature = verifier_->verify(data, native_handle);
         }
         if (signature.status == "valid" && signature.publisher_allowed &&
@@ -705,7 +734,9 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     // --- String indicators on the analysis buffer (core.py:274-305). API names that are
     // only the name entries of imports the import analysis already scored are not counted
     // again; the suppression applies only when such entries exist. ---
-    const strings::Indicators indicators = strings::scan(buffer, import_name_spans, strings_options_of(options_));
+    // D-5 (F-11 done differently): the WHOLE file held in memory, not the first MAX_ANALYSIS_BYTES.
+    const strings::Indicators indicators =
+        strings::scan(options_.d5_whole_file ? data : buffer, import_name_spans, strings_options_of(options_));
     if (indicators.powershell) {
         scorer.add_finding("suspicious_string", std::string(MIE_INTERNAL_STR("Suspicious strings (powershell)")));
     }
@@ -755,8 +786,18 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
                 coverage_reasons.push_back("nested archive incomplete: " + member.name);
             }
             ++members_scanned;
+            // D-5 (P2-1): a member that was not fully scanned (an unopened container inside, a
+            // limit) makes the archive not fully scanned too; its container finding shows here.
+            if (options_.d5_whole_file && sub.result.state == ScanState::NotFullyScanned) {
+                coverage_reasons.push_back("member not fully scanned: " + member.name);
+            }
             // A member's signature cap shows in the archive's raw output too (2-A1), weight 0.
             for (const Finding& member_finding : sub.result.findings) {
+                if (options_.d5_whole_file && member_finding.category == "container_not_unpacked") {
+                    scorer.add_finding("container_not_unpacked", "Archive member " + member.name + ": " +
+                                                                    member_finding.description,
+                                       0, "container_not_unpacked");
+                }
                 if (member_finding.category == "signature_cap") {
                     scorer.add_finding("signature_cap", "Archive member " + member.name + ": " + member_finding.description,
                                        0, "signature_cap");
@@ -778,6 +819,25 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
         }
         if (!outcome.archive_complete) {
             incomplete.push_back("archive member scan incomplete: " + join(coverage_reasons, ", "));
+        }
+    }
+
+    // --- D-5 (P2-1): an unopened container, and each encrypted zip member, is named; the
+    // result is not fully scanned (never CLEAN once never_clean is on). Weight 0. ---
+    if (options_.d5_whole_file) {
+        const std::string container = unopened_container(data, is_archive);
+        if (!container.empty()) {
+            scorer.add_finding("container_not_unpacked", container + " archive: contents not unpacked", 0,
+                               "container_not_unpacked");
+            incomplete.push_back(container + " contents not unpacked");
+        }
+        static constexpr std::string_view kEncrypted = "encrypted member: ";
+        for (const std::string& reason : coverage_reasons) {
+            if (reason.rfind(kEncrypted, 0) == 0) {
+                scorer.add_finding("container_not_unpacked",
+                                   "encrypted zip member " + reason.substr(kEncrypted.size()) + ": contents not unpacked",
+                                   0, "container_not_unpacked");
+            }
         }
     }
 

@@ -31,6 +31,8 @@ namespace mie::signature {
 
 inline constexpr std::size_t kMaxSignatureBytes = 1024 * 1024;       // signature.py MAX_SIGNATURE_BYTES
 inline constexpr std::size_t kMaxVerifyBytes = 32u * 1024u * 1024u;  // signature.py MAX_VERIFY_BYTES
+// D-5 (R-5, reviewer's ruling §25.2): the stage 1 profile checks every file it holds in memory.
+inline constexpr std::size_t kMaxVerifyBytesStage1 = 256u * 1024u * 1024u;
 inline constexpr const char* kRevocationNote = "revocation not checked (offline)";
 
 // config/trusted_publishers.json (signature.py load_policy).
@@ -69,6 +71,9 @@ struct Options {
     Policy policy;
     // Seconds since 1970 used as "now"; negative = the system clock.
     std::int64_t now_unix = -1;
+    // The largest file verified; a larger one is "unavailable" (no cap). The reference's 32 MiB;
+    // the stage 1 profile's D-5 raises it to kMaxVerifyBytesStage1.
+    std::size_t max_verify_bytes = kMaxVerifyBytes;
 
     // Every default below is the SHIPPED profile (MIE-R1): an Options object left as it is
     // never gives the cap more easily than the shipped setting. Only the parity tools turn a

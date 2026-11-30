@@ -89,7 +89,8 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
                                {"d2_import_precision", &s.d2_import_precision},
                                {"d3_imports", &s.d3_imports},
                                {"d11_exact_api_positions", &s.d11_exact_api_positions},
-                               {"d4_no_dll_zero_entry", &s.d4_no_dll_zero_entry}},
+                               {"d4_no_dll_zero_entry", &s.d4_no_dll_zero_entry},
+                               {"d5_whole_file", &s.d5_whole_file}},
                               error)) {
         return false;
     }
