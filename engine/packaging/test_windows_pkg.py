@@ -25,6 +25,7 @@ import winreg
 from pathlib import Path
 
 from common_checks import (
+    WINDOWS_INSTALLER_PROGRAMS,
     check_licenses_and_notices,
     check_wording,
     check_worker_and_no_forbidden_programs,
@@ -574,7 +575,11 @@ def check_windows_worker_acl_and_forbidden(
         )
 
     # 3. Verify mie-worker.exe is installed and NO forbidden test/sandbox programs exist
-    inst_ok, inst_detail = check_worker_and_no_forbidden_programs(install_dir, ".exe")
+    # The installed folder also holds Inno Setup's own uninstaller, accepted only at that exact path;
+    # the staged tree gets no such exception.
+    inst_ok, inst_detail = check_worker_and_no_forbidden_programs(
+        install_dir, ".exe", installer_programs=WINDOWS_INSTALLER_PROGRAMS
+    )
     if not inst_ok:
         errors.append(inst_detail)
     stg_ok, stg_detail = check_worker_and_no_forbidden_programs(stage_dir, ".exe")
@@ -598,6 +603,23 @@ def check_windows_worker_acl_and_forbidden(
             bad_file.unlink()
             if det_ok:
                 errors.append(f"detector failed to catch {bad_name}")
+        # The uninstaller exception is exact: accepted at the top of an installed tree only.
+        (tp / "sub").mkdir()
+        for case, rel, installer_programs, want_ok in (
+            ("installed tree, top level", "unins000.exe", WINDOWS_INSTALLER_PROGRAMS, True),
+            ("staged tree (no exception)", "unins000.exe", (), False),
+            ("another number", "unins001.exe", WINDOWS_INSTALLER_PROGRAMS, False),
+            ("in a subfolder", "sub/unins000.exe", WINDOWS_INSTALLER_PROGRAMS, False),
+        ):
+            case_file = tp / rel
+            case_file.write_bytes(b"MZ")
+            det_ok, det_detail = check_worker_and_no_forbidden_programs(
+                tp, ".exe", installer_programs=installer_programs
+            )
+            case_file.unlink()
+            print(f"P-10 uninstaller self-test, {case}: {rel} -> {'accepted' if det_ok else 'refused'}", flush=True)
+            if det_ok != want_ok:
+                errors.append(f"uninstaller exception self-test wrong for {case} ({rel}): {det_detail}")
 
     if errors:
         return False, "; ".join(errors)

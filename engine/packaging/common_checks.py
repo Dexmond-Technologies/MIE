@@ -82,6 +82,11 @@ FORBIDDEN_KEY_OR_SIG_SUFFIXES = {
 # a list of forbidden names. Libraries and data files are not programs.
 ALLOWED_PROGRAMS = ("mie-service", "mie", "mie-worker", "mie-ui")
 
+# Programs the Windows installer itself writes into the INSTALLED folder, by exact path relative to
+# that folder: Inno Setup's uninstaller (mie.iss uses {uninstallexe}; P-6 and the uninstall steps run
+# it). Allowed only in the installed tree and only at this exact path; never in a staged tree.
+WINDOWS_INSTALLER_PROGRAMS = ("unins000.exe",)
+
 
 def is_program(path: Path) -> bool:
     """A Windows .exe, or on Linux an ELF file or a file with an execute bit, that is not a shared
@@ -108,9 +113,13 @@ def is_allowed_program(path: Path) -> bool:
 
 
 def check_worker_and_no_forbidden_programs(
-    tree_dir: Path, exe_suffix: str, require_worker: bool = True
+    tree_dir: Path, exe_suffix: str, require_worker: bool = True, installer_programs: tuple[str, ...] = ()
 ) -> tuple[bool, str]:
-    """Verify `mie-worker` exists (when required) and every program in the tree is on the allowlist."""
+    """Verify `mie-worker` exists (when required) and every program in the tree is on the allowlist.
+
+    `installer_programs`: exact paths relative to `tree_dir` (compared case-insensitively) of programs
+    the installer itself writes there; only those exact paths are accepted besides the allowlist."""
+    installer_paths = {p.lower() for p in installer_programs}
     errors: list[str] = []
     worker_name = f"mie-worker{exe_suffix}"
     if require_worker:
@@ -121,8 +130,9 @@ def check_worker_and_no_forbidden_programs(
     unexpected: list[str] = []
     if tree_dir.is_dir():
         for p in sorted(tree_dir.rglob("*")):
-            if is_program(p) and not is_allowed_program(p):
-                unexpected.append(p.relative_to(tree_dir).as_posix())
+            relative = p.relative_to(tree_dir).as_posix()
+            if is_program(p) and not is_allowed_program(p) and relative.lower() not in installer_paths:
+                unexpected.append(relative)
     if unexpected:
         errors.append(f"programs outside the allowlist {list(ALLOWED_PROGRAMS)} found in {tree_dir}: {unexpected}")
 
