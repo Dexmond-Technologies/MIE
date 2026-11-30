@@ -26,7 +26,8 @@
     "deb_synopsis_signed": "Dexmond MIE file checker",
     "desktop_name": "Dexmond MIE Background Service",
     "install_location_note": "Installed files are placed under /opt/dexmond-mie, with a command-line wrapper at /usr/bin/mie and a per-user sign-in entry at /etc/xdg/autostart/dexmond-mie-service.desktop.",
-    "userdata_location_note": "User data in your home folder is stored in ~/.local/share/dexmond-mie (or $XDG_DATA_HOME/dexmond-mie), and the per-user service socket is placed in $XDG_RUNTIME_DIR/dexmond-mie (or ~/.cache/dexmond-mie when XDG_RUNTIME_DIR is unset). Removing or purging the package does not touch files in your home folder."
+    "userdata_location_note": "User data in your home folder is stored in ~/.local/share/dexmond-mie (or $XDG_DATA_HOME/dexmond-mie), and the per-user service socket is placed in $XDG_RUNTIME_DIR/dexmond-mie (or ~/.cache/dexmond-mie when XDG_RUNTIME_DIR is unset). Removing or purging the package does not touch files in your home folder.",
+    "acl_note": "When the .deb package is installed or upgraded, it removes any access control lists (ACLs) from its own folder /opt/dexmond-mie, so only the ordinary owner, group and other permissions apply there."
   },
   "common": {
     "licenses_note": "Third-party licence texts and notices are in the licenses folder alongside this file.",

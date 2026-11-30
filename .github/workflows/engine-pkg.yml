@@ -209,7 +209,7 @@ jobs:
             bash -euxc "
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
-              apt-get install -y -qq --no-install-recommends python3 passwd
+              apt-get install -y -qq --no-install-recommends python3 passwd acl
               mkdir -p /tmp/mie-test/engine
               cp -r /mie-src/engine/packaging /tmp/mie-test/engine/packaging
               cp -r /mie-src/engine/third_party /tmp/mie-test/engine/third_party

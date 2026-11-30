@@ -413,6 +413,61 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
                         except OSError as exc:
                             raw = f"absent ({errno.errorcode.get(exc.errno, exc.errno)})"
                         print(f"xattr {attr} of {acl_path}: {raw}", flush=True)
+
+    # No ACL anywhere in the installed tree (reviewer r-01, B-5162): the postinst strips them all,
+    # whatever default ACL /opt carries. Walked without following symlinks.
+    acl_paths_found: list[str] = []
+    checked = 0
+    for dirpath, dirnames, filenames in os.walk("/opt/dexmond-mie", followlinks=False):
+        for name in [None, *dirnames, *filenames]:
+            p = dirpath if name is None else os.path.join(dirpath, name)  # a symlink is checked as the link itself
+            checked += 1
+            try:
+                names = os.listxattr(p, follow_symlinks=False)
+            except OSError as exc:
+                if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+                    names = []
+                else:
+                    raise
+            if any(x.startswith("system.posix_acl") for x in names):
+                acl_paths_found.append(p)
+    print(f"L-9 ACL walk: {checked} entries under /opt/dexmond-mie, {len(acl_paths_found)} with an ACL", flush=True)
+    if acl_paths_found:
+        l9_errors.append(f"ACLs left in the installed tree: {acl_paths_found}")
+
+    # The postinst never follows a symlink out of its tree (COMMANDER_SEAT B-5164, r-01): with
+    # /opt/dexmond-mie replaced by a symlink to a scratch folder that carries an ACL, the postinst
+    # must refuse, and the scratch folder's ACL must be unchanged. The real folder is put back after.
+    with tempfile.TemporaryDirectory(prefix="mie-postinst-") as ctl_dir:
+        subprocess.run(["dpkg-deb", "-e", str(deb_path), ctl_dir], check=True)
+        postinst = Path(ctl_dir) / "postinst"
+        scratch = "/var/tmp/mie-l9-postinst-scratch"
+        aside = "/opt/dexmond-mie.l9-aside"
+        sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
+        run_root_cmd(["rm", "-rf", scratch])
+        run_root_cmd(["mkdir", scratch])
+        run_root_cmd(["setfacl", "-m", "u:nobody:rwx", scratch])
+        acl_before = run_root_cmd(["getfacl", "-p", scratch]).stdout
+        run_root_cmd(["mv", "/opt/dexmond-mie", aside])
+        try:
+            run_root_cmd(["ln", "-s", scratch, "/opt/dexmond-mie"])
+            refused = subprocess.run([*sudo, "sh", str(postinst), "configure"], capture_output=True, text=True)
+        finally:
+            if os.path.islink("/opt/dexmond-mie"):
+                run_root_cmd(["rm", "-f", "/opt/dexmond-mie"])
+            run_root_cmd(["mv", aside, "/opt/dexmond-mie"])
+        acl_after = run_root_cmd(["getfacl", "-p", scratch]).stdout
+        run_root_cmd(["rm", "-rf", scratch])
+        print(f"L-9 postinst symlink self-test: rc={refused.returncode} stderr={refused.stderr.strip()!r}; "
+              f"scratch ACL unchanged={acl_before == acl_after}; real folder back={os.path.isdir('/opt/dexmond-mie') and not os.path.islink('/opt/dexmond-mie')}",
+              flush=True)
+        if refused.returncode == 0:
+            l9_errors.append("postinst did not refuse /opt/dexmond-mie as a symlink")
+        if acl_before != acl_after or "user:nobody:rwx" not in acl_before:
+            l9_errors.append(f"postinst symlink self-test: scratch ACL changed or not set ({acl_before!r} -> {acl_after!r})")
+        if not os.path.isdir("/opt/dexmond-mie") or os.path.islink("/opt/dexmond-mie"):
+            l9_errors.append("postinst symlink self-test: /opt/dexmond-mie was not put back")
+
     if Path("/usr/bin/mie-worker").exists():
         l9_errors.append("/usr/bin/mie-worker should not exist")
 

@@ -499,6 +499,8 @@ def write_readme(
     plat_cfg = wording["windows"] if os.name == "nt" else wording["linux"]
     lines.append(plat_cfg["install_location_note"])
     lines.append(plat_cfg["userdata_location_note"])
+    if os.name != "nt":
+        lines.append(plat_cfg["acl_note"])  # the .deb postinst strips ACLs (reviewer r-01, B-5162)
     lines.append("")
     lines.append(wording["common"]["licenses_note"])
     if with_ui:

@@ -261,6 +261,8 @@ def check_wording(
     if platform_kind == "linux":
         if EXPECTED_FIXED_SENTENCES["linux_scope"] not in readme_text:
             errors.append("Linux README.txt missing exact linux_scope sentence")
+        if wording["linux"]["acl_note"] not in readme_text:
+            errors.append("Linux README.txt missing the acl_note sentence (the .deb removes ACLs from its own tree)")
     elif platform_kind == "windows":
         if EXPECTED_FIXED_SENTENCES["linux_scope"] in readme_text:
             errors.append("Windows README.txt unexpectedly contains Linux-only sentence")

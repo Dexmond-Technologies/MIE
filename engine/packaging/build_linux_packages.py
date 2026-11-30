@@ -10,6 +10,10 @@ Layout of `.deb`:
     user at desktop sign-in via `mie-autostart`, which exits immediately if UID=0)
   - `DEBIAN/postrm` cleans `/opt/dexmond-mie` and `/etc/xdg/autostart/dexmond-mie-service.desktop`
     on `purge`, leaving user data in `$HOME` untouched.
+  - `DEBIAN/postinst` removes every ACL from `/opt/dexmond-mie` on `configure` (install and upgrade)
+    with `setfacl -P -b -R` (no symlink followed; the folder must be a real root:root directory); the
+    package depends on `acl`, and the install fails if that fails (reviewer r-01, B-5162; B-5164:
+    a default ACL on /opt was inherited by the installed files).
 
 Handles `MIE_LINUX_GPG_KEY_ID` signing placeholder: when empty, marks `.deb`
 Description with `UNSIGNED TEST BUILD`, names packages with `UNSIGNED-TEST-BUILD`,
@@ -131,6 +135,7 @@ def set_clean_permissions(deb_root: Path) -> None:
         "opt/dexmond-mie/mie-autostart",
         "usr/bin/mie",
         "usr/bin/mie-ui",
+        "DEBIAN/postinst",
         "DEBIAN/postrm",
     }
     for p in [deb_root, *deb_root.rglob("*")]:
@@ -244,7 +249,7 @@ def build_deb(
         "Priority: optional\n"
         "Architecture: amd64\n"
         f"Installed-Size: {installed_kib}\n"
-        f"Depends: {depends}\n"
+        f"Depends: {depends}, acl\n"
         "Maintainer: Dexmond Engineering <support@dexmond.com>\n"
         f"Description: {description}\n"
     )
@@ -262,6 +267,25 @@ def build_deb(
             continue
         md5_lines.append(f"{md5_file(p)}  {rel}")
     (debian_dir / "md5sums").write_text("\n".join(md5_lines) + "\n", encoding="utf-8")
+
+    # On configure (install and upgrade): no ACL may remain on the product tree, whatever default ACL
+    # its parent folder carries. set -e: if setfacl fails, the install fails (reviewer r-01, B-5162).
+    # Never outside the product tree (COMMANDER_SEAT, B-5164; r-01): the folder itself must be a real
+    # directory owned by root:root, not a symlink, and -P (physical walk) follows no symlink at all.
+    (debian_dir / "postinst").write_text(
+        "#!/bin/sh\n"
+        "set -e\n"
+        'if [ "$1" = "configure" ]; then\n'
+        "    if [ -L /opt/dexmond-mie ] || [ ! -d /opt/dexmond-mie ] || \\\n"
+        '       [ "$(stat -c %u:%g /opt/dexmond-mie)" != "0:0" ]; then\n'
+        '        echo "dexmond-mie: /opt/dexmond-mie is not a plain folder owned by root; its ACLs were not removed" >&2\n'
+        "        exit 1\n"
+        "    fi\n"
+        "    setfacl -P -b -R /opt/dexmond-mie\n"
+        "fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
 
     (debian_dir / "postrm").write_text(
         "#!/bin/sh\n"
