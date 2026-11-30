@@ -389,13 +389,24 @@ def build_cases():
     rejected = make_identity('Rejected Leaf', issuer=inter, org='Test Publisher', eku=code)
     other_key_leaf = make_identity('Test Publisher', issuer=inter_other_key, org='Test Publisher', eku=code)
     untrusted_leaf = make_identity('Test Publisher', issuer=other_inter, org='Test Publisher', eku=code)
+    # SC-L1: a second PINNED root whose own validity has ended. Its intermediate and leaf are valid
+    # now. The walker, like certvalidator, does not date the trust anchor (authenticode.cpp,
+    # tolerate_anchor_dates); OpenSSL's second check does. Own names, so no other case's path changes.
+    expired_root = make_identity('MIE Expired Test Root', ca=True,
+                                 not_before=NOW - 3000 * DAY, not_after=NOW - 10 * DAY)
+    expired_root_inter = make_identity('Expired Root Issuing CA', issuer=expired_root, ca=True)
+    expired_root_leaf = make_identity('Test Publisher', issuer=expired_root_inter, org='Test Publisher', eku=code)
 
     policy = {'publishers': ['Test Publisher'],
               'issuing_intermediates': [{'cn': 'Test Issuing CA', 'spki_sha256': hashlib.sha256(
                   inter.cert.public_key().public_bytes(serialization.Encoding.DER,
-                                                       serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()}],
+                                                       serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()},
+                                        {'cn': 'Expired Root Issuing CA', 'spki_sha256': hashlib.sha256(
+                  expired_root_inter.cert.public_key().public_bytes(
+                      serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()}],
               'rejected_issuers': ['Some Rejected CA'], 'rejected_leaf_cns': ['Rejected Leaf']}
-    roots_pem = root.cert.public_bytes(serialization.Encoding.PEM)
+    roots_pem = root.cert.public_bytes(serialization.Encoding.PEM) + \
+        expired_root.cert.public_bytes(serialization.Encoding.PEM)
 
     pe = make_pe()
     pe32 = make_pe(plus=False)
@@ -442,6 +453,8 @@ def build_cases():
     add('publisher_without_organization', signed(pe, cn_only, [inter]), 'valid', False)
     add('rejected_leaf_name', signed(pe, rejected, [inter]), 'valid', False)
     add('issuer_same_name_other_key', signed(pe, other_key_leaf, [inter_other_key]), 'valid', False)
+    # SC-L1: no asserted reference status (compared only); the shipped setting is asserted in main().
+    add('expired_pinned_root', signed(pe, expired_root_leaf, [expired_root_inter]))
 
     # the image changed after signing
     changed = bytearray(good)
@@ -1230,7 +1243,22 @@ def main():
         c = shipped.get('valid_sha256') or {}
         print(f"NOTE  shipped setting, valid_sha256: status {c.get('status')} allowed {c.get('publisher_allowed')} "
               f"second check {c.get('second_check')} ({c.get('second_check_reason')!r})")
-        hard.extend(options_default_part(probe_mode('options-default'), settings_of, shipped, named, cap_of))
+        defaulted = probe_mode('options-default')
+        hard.extend(options_default_part(defaulted, settings_of, shipped, named, cap_of))
+        # SC-L1: on EVERY platform, a real refusal by the second check of a walker cap: the chain
+        # ends in a pinned root whose validity has ended (named case expired_pinned_root).
+        s_line, d_line = shipped.get('expired_pinned_root'), defaulted.get('expired_pinned_root')
+        walker_cap = cap_of(s_line)
+        second = None if s_line is None else s_line.get('second_check')
+        adapter_cap = d_line is not None and d_line.get('adapter_status') == 'valid' and \
+            d_line.get('adapter_publisher_allowed') is True
+        shown = walker_cap and second is False and d_line is not None and adapter_cap is False
+        print(f"{'PASS' if shown else 'FAIL'}  SC-L1 expired_pinned_root: walker cap {walker_cap}, second check "
+              f"{second} ({None if s_line is None else s_line.get('second_check_reason')!r}), adapter cap "
+              f"{adapter_cap}")
+        if not shown:
+            hard.append(f'SC-L1: expired_pinned_root does not show a walker cap refused by the second check: '
+                        f'shipped {s_line!r}, options-default {d_line!r}')
 
     print(f'seed {SEED}; named cases {len(cases)}; damaged variants {len(variants)}')
     print('reference statuses over all inputs:', json.dumps(counts, sort_keys=True))

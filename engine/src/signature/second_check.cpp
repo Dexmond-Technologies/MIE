@@ -242,11 +242,12 @@ std::string name_text(X509_NAME* name, int nid) {
 //    believed accepted by the compatibility rule; not confirmed).
 //  - that `d.other->value.sequence` holds the WHOLE element (tag, length, content). If it
 //    held only the content, the equality test below fails and the check always disagrees.
-//  - PKCS7_verify re-encodes the signed attributes before checking the signature; a
-//    signature whose attributes are not in sorted order verifies in the walker (which uses
-//    the bytes as they are, like the reference) and fails here: disagree, no cap.
+//  - PKCS7_verify re-encodes the signed attributes before checking the signature. Recalled,
+//    not confirmed: it uses a template (PKCS7_ATTR_VERIFY) that keeps their order, so a
+//    signature whose attributes are not in sorted order would verify here as in the walker.
 //  - OpenSSL checks the validity dates of the root too; the walker does not (as the
-//    reference): a chain to an expired pinned root disagrees here.
+//    reference): a chain to an expired pinned root disagrees here. signature_parity.py's
+//    named case expired_pinned_root requires exactly that (SC-L1).
 //  - X509_PURPOSE_ANY: whether intermediates are still required to be CAs under it
 //    (believed yes: the CA check is separate from the purpose).
 SecondCheck second_check(std::span<const std::uint8_t> data, const Result& walker, const Options& options,
