@@ -74,8 +74,9 @@ def p2_1_through(mie_cmd: list, env=None) -> tuple[bool, str]:
             "categories": sorted({f.get("category") for f in result.get("findings", [])}),
             "descriptions": [f.get("description", "") for f in result.get("findings", [])],
             "state": result.get("state"),
+            "verdict": result.get("verdict"),
         }
-    problems = check_results(expected, results)
+    problems = check_results(expected, results, never_clean=True)
     return not problems, (f"{len(expected)} samples; problems: {problems}" if problems else f"{len(expected)} samples as expected")
 
 

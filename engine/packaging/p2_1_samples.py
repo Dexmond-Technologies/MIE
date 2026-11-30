@@ -78,6 +78,8 @@ SAMPLES = {
     "sample.zst": (b"\x28\xb5\x2f\xfd" + FILLER, "zstd"),
     "encrypted.zip": (None, "encrypted zip member"),
     "holds-7z.zip": (None, "7z"),  # a zip whose member is a 7z: the zip is not fully scanned either
+    # not fully scanned AND a real finding (the powershell indicator): never_clean replaces only CLEAN
+    "suspicious.7z": (b"7z\xbc\xaf\x27\x1c\x00\x04 run: powershell -enc SQBFAFgA " + FILLER, "7z"),
     "plain.zip": (None, None),
     "plain.tar.gz": (None, None),
 }
@@ -103,9 +105,15 @@ def make_samples(folder: str) -> dict:
     return expected
 
 
-def check_results(expected: dict, results: dict) -> list[str]:
-    """`results`: file name -> {"categories": [...], "state": ..., "descriptions": [...]}. Returns
-    the problems (empty: every expectation met)."""
+NOT_FULLY_SCANNED = "NOT FULLY SCANNED"
+KEEPS_ITS_VERDICT = {"suspicious.7z": "SUSPICIOUS"}  # a not-fully-scanned file with a real finding
+
+
+def check_results(expected: dict, results: dict, never_clean: bool = False) -> list[str]:
+    """`results`: file name -> {"categories": [...], "state": ..., "descriptions": [...], "verdict": ...}.
+    With `never_clean` (the stage 1 profile from the never_clean step on): an unopened container's
+    verdict is "NOT FULLY SCANNED" (never CLEAN), unless it has a real finding, which keeps its own
+    verdict; an opened control never carries that verdict. Returns the problems."""
     problems = []
     for name, kind in expected.items():
         got = results.get(name)
@@ -113,10 +121,19 @@ def check_results(expected: dict, results: dict) -> list[str]:
             problems.append(f"{name}: no result")
             continue
         has = "container_not_unpacked" in got["categories"]
+        verdict = str(got.get("verdict") or "")
         if kind is None:
             if has:
                 problems.append(f"{name}: opened format got container_not_unpacked")
+            if never_clean and verdict == NOT_FULLY_SCANNED:
+                problems.append(f"{name}: an opened, fully scanned file shows {verdict!r}")
             continue
+        if never_clean:
+            want = KEEPS_ITS_VERDICT.get(name)
+            if want is not None and not verdict.startswith(want):
+                problems.append(f"{name}: verdict {verdict!r}, expected its own {want!r} verdict kept")
+            if want is None and verdict != NOT_FULLY_SCANNED:
+                problems.append(f"{name}: verdict {verdict!r}, expected {NOT_FULLY_SCANNED!r} (never CLEAN)")
         names_it = any(kind.split()[0] in d for d in got.get("descriptions", []))
         if not has or not names_it:
             problems.append(f"{name}: no container_not_unpacked finding naming {kind!r} ({got})")

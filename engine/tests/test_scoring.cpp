@@ -254,7 +254,7 @@ TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, D-1 o
     INFO(error);
     REQUIRE(ok);
     REQUIRE(s.profile == "stage1");
-    REQUIRE_FALSE(s.switches.never_clean_when_incomplete);      // its own step, after D-5
+    REQUIRE(s.switches.never_clean_when_incomplete);            // P2-1: its own step, after D-5
     REQUIRE(s.switches.d1_fixed_b64_executable);                // D-1: switched on (its step)
     REQUIRE(s.switches.d2_import_precision);                    // D-2: import precision switched on
     REQUIRE(s.switches.d3_imports);                             // D-3: switched on (its step)

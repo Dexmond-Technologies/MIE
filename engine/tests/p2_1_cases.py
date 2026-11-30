@@ -6,8 +6,9 @@ finding. Opened formats (zip, tar.gz) get none.
 Usage: p2_1_cases.py <mie-parity-run> <repository root>
 
 The samples are engine/packaging/p2_1_samples.py's (harmless, made here). The package tests run the
-same samples through the installed release programs. "Never CLEAN" is the never_clean step's (after
-D-5); this test then also requires the verdict "NOT FULLY SCANNED".
+same samples through the installed release programs. From the never_clean step on (after D-5), the
+stage 1 verdict of an unopened container is "NOT FULLY SCANNED" (never CLEAN); one with a real finding
+keeps its verdict; the parity profile never shows that verdict.
 """
 import json
 import os
@@ -45,10 +46,11 @@ def main():
         expected = make_samples(corpus)
         stage1 = run(os.path.join(data, 'scoring.stage1.json'), os.path.join(data, 'rules-stage1'), corpus, tmp, 'stage1')
         parity = run(os.path.join(data, 'scoring.reference.json'), os.path.join(REPO, 'rules'), corpus, tmp, 'parity')
-    problems = check_results(expected, stage1)
+    problems = check_results(expected, stage1, never_clean=True)
     for name, result in sorted(stage1.items()):
         print(f"stage 1  {name}: {result['state']} {result['verdict']!r} {result['categories']}")
-    leaked = [n for n, r in parity.items() if 'container_not_unpacked' in r['categories']]
+    leaked = [n for n, r in parity.items() if 'container_not_unpacked' in r['categories']
+              or r['verdict'] == 'NOT FULLY SCANNED']
     if leaked:
         problems.append(f'the parity profile gave container_not_unpacked for {leaked}')
     for p in problems:

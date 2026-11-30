@@ -88,7 +88,7 @@
   },
   "alert_threshold": 30,
   "switches": {
-    "never_clean_when_incomplete": false,
+    "never_clean_when_incomplete": true,
     "d1_fixed_b64_executable": true,
     "d2_import_precision": true,
     "d3_imports": true,
