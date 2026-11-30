@@ -464,5 +464,10 @@ if(MIE_BUILD_TESTS)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/d6_cases.py
                      $<TARGET_FILE:mie-parity-run> ${MIE_REPO_ROOT})
     set_tests_properties(d6_cases PROPERTIES TIMEOUT 600)
+    # D-14: real overlay detection in stage 1, none in parity.
+    add_test(NAME d14_cases
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/d14_cases.py
+                     $<TARGET_FILE:mie-parity-run> ${MIE_REPO_ROOT})
+    set_tests_properties(d14_cases PROPERTIES TIMEOUT 600)
   endif()
 endif()

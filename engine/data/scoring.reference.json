@@ -96,6 +96,7 @@
     "d4_no_dll_zero_entry": false,
     "d5_whole_file": false,
     "d6_protected_eicar": false,
+    "d14_overlay": false,
     "signature": {
       "verify_every_entry": false,
       "accept_unread_fields": true,

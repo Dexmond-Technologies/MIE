@@ -10,6 +10,10 @@ api_chains, minor_api_chains, certificate, overlay, overlay_entropy; get_suspici
 get_packer_sections, confirmed_upx_sections, scored_import_names, scored_import_name_spans,
 _section_name, section_at_rva, get_resource_section, resource_slack_entropy; and
 PEAnalyzer.from_data for the head-window analysis of an oversize file.
+D-14 (stage 1): `overlay_start` is pefile's get_overlay_data_start_offset(), asked right after the
+parse; `d14` is the overlay, overlay entropy and warnings of the reference with the overlay method
+name it meant (get_overlay_data_offset, missing in pefile, made to answer that start), against the
+C++ analysis with d14_overlay on.
 C++ side: `mie-pe-analysis-probe <dir> --packer-rule Packer_UPX`.
 
 Inputs (all generated here, harmless, no malware and no EICAR file): the base files of
@@ -46,7 +50,7 @@ FIELDS = ('section_names', 'section_permissions', 'section_entropy', 'imports', 
           'minor_api_chains', 'suspicious_imports', 'scored_import_names', 'scored_import_name_spans',
           'packer_sections', 'confirmed_upx_sections', 'confirmed_upx_sections_without_rule', 'warnings',
           'high_entropy_sections', 'wx_sections', 'tls_callbacks', 'tls_callback_section', 'resource_section',
-          'resource_slack', 'certificate', 'overlay', 'overlay_entropy', 'section_at_rva')
+          'resource_slack', 'certificate', 'overlay', 'overlay_entropy', 'section_at_rva', 'overlay_start', 'd14')
 HEAD_FIELDS = ('imports', 'api_chains', 'minor_api_chains', 'suspicious_imports')
 
 
@@ -70,6 +74,13 @@ def reference_view(path, data):
         return None
     pe = analyzer.pe
     try:
+        # D-14: asked FIRST, right after the parse, as the C++ reader computes it at the end of its
+        # parse (pefile's section lookup keeps a "last used" section, so the order of lookups counts).
+        # Its own error handling: a raise here must not take the file out of the other fields.
+        try:
+            overlay_start = pe.get_overlay_data_start_offset()
+        except Exception as e:  # noqa: BLE001
+            overlay_start = {'raises': type(e).__name__}
         info = analyzer.analyze()
         resource_section = analyzer.get_resource_section()
         resource_index = None
@@ -108,7 +119,26 @@ def reference_view(path, data):
             'overlay_entropy': {'size': overlay_entropy['size'], 'entropy': float(overlay_entropy['entropy']),
                                 'certificate_excluded': overlay_entropy['certificate_excluded']},
             'section_at_rva': [[rva, analyzer.section_at_rva(rva)] for rva in probe_rvas(pe)],
+            'overlay_start': overlay_start,
         }
+        # D-14: the reference as it meant to be, the method name corrected on this object only
+        # (pe_analyzer calls get_overlay_data_offset, which pefile 2024.8.26 lacks), with the
+        # start offset taken above. Its warnings, overlay and overlay entropy.
+        if isinstance(overlay_start, dict):
+            view['d14'] = overlay_start  # the start itself raised: shown as a difference
+        else:
+            try:
+                pe.get_overlay_data_offset = lambda: overlay_start
+                meant = analyzer.analyze()
+                meant_overlay = analyzer.get_overlay_info()
+                meant_entropy = analyzer.get_overlay_entropy()
+                view['d14'] = {'overlay': {'present': meant_overlay['present'], 'size': meant_overlay['size']},
+                               'overlay_entropy': {'size': meant_entropy['size'],
+                                                   'entropy': float(meant_entropy['entropy']),
+                                                   'certificate_excluded': meant_entropy['certificate_excluded']},
+                               'warnings': meant['warnings']}
+            except Exception as e:  # noqa: BLE001
+                view['d14'] = {'raises': type(e).__name__}
     except Exception as e:  # noqa: BLE001 - a reference method raised on a damaged file
         return {'raises': type(e).__name__}
     finally:
@@ -144,6 +174,10 @@ def normalise(got):
         out['resource_slack'] = {'size': got['resource_slack']['size'], 'entropy': float(got['resource_slack']['entropy'])}
     if got.get('overlay_entropy') is not None:
         out['overlay_entropy'] = dict(got['overlay_entropy'], entropy=float(got['overlay_entropy']['entropy']))
+    if got.get('d14') is not None:
+        d14 = dict(got['d14'])
+        d14['overlay_entropy'] = dict(d14['overlay_entropy'], entropy=float(d14['overlay_entropy']['entropy']))
+        out['d14'] = d14
     return out
 
 

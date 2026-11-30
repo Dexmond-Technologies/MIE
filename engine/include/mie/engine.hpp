@@ -77,6 +77,8 @@ struct EngineOptions {
     bool d5_whole_file = false;
     // D-6 (F-14): the built-in EICAR digests are never trusted.
     bool d6_protected_eicar = false;
+    // D-14: real overlay detection (pe_overlay, overlay_high_entropy).
+    bool d14_overlay = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

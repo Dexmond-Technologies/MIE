@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -126,6 +127,12 @@ struct Image {
     std::vector<ResourceData> resource_data; // pe_analyzer.get_resource_data_ranges(), same order and caps
 
     Certificates certificates;
+
+    // pefile 2024.8.26 PE.get_overlay_data_start_offset() (pefile.py:7903-7945): the end of the
+    // furthest of the optional header, the sections' raw data and the data directories (the
+    // security directory left out) that ends inside the file; empty when nothing follows it.
+    // Used only by the stage 1 profile (D-14): the reference calls a method of another name.
+    std::optional<std::uint64_t> overlay_start;
 };
 
 // Parses `data`. Never throws, never reads outside `data`.

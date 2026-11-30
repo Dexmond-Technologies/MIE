@@ -179,6 +179,7 @@ pe::AnalysisOptions analysis_options_of(const EngineOptions& options) {
     pe::AnalysisOptions out;
     out.d3_imports = options.d3_imports;
     out.d4_no_dll_zero_entry = options.d4_no_dll_zero_entry;
+    out.d14_overlay = options.d14_overlay;
     out.d2_import_precision = options.d2_import_precision;
     return out;
 }
@@ -702,7 +703,8 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
         }
         // Overlay entropy (core.py:235-239). In the parity profile the analysis layer always
         // reports size 0 here, because the reference never sees an overlay (D-14); the
-        // finding can therefore not be produced. The condition is kept as the reference has it.
+        // finding can therefore not be produced there. The stage 1 profile's D-14 finds the
+        // overlay. The condition is kept as the reference has it.
         if (analysis.overlay_entropy.size >= static_cast<std::uint64_t>(limit_int("OVERLAY_ENTROPY_MIN_BYTES")) &&
             analysis.overlay_entropy.entropy > kHighEntropyBits) {
             scorer.add_finding("overlay_high_entropy",

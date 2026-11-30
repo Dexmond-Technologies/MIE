@@ -186,7 +186,35 @@ public:
             image.sections.push_back(s.out);
         }
         certificates(image);
+        overlay(image);
         return image;
+    }
+
+    // pefile:7903 get_overlay_data_start_offset. The largest (offset, size) by offset + size that
+    // ends inside the file; the security directory (index 4, a file offset) is skipped; a
+    // directory whose address maps nowhere (PEFormatError) is skipped. Same lookups, same order.
+    void overlay(Image& image) {
+        u64 best_offset = 0;
+        u64 best_size = 0;
+        const auto update = [&](u64 offset, u64 size) {
+            const u64 sum = sat_add(offset, size);
+            if (sat_add(best_offset, best_size) < sum && sum <= len_) {
+                best_offset = offset;
+                best_size = size;
+            }
+        };
+        update(optional_offset_, size_of_optional_);
+        for (const Sec& s : secs_) {
+            update(s.out.raw_pointer, s.out.raw_size);
+        }
+        for (std::size_t i = 0; i < image.directories.size(); ++i) {
+            if (i == 4) continue;  // IMAGE_DIRECTORY_ENTRY_SECURITY
+            if (const std::optional<u64> offset = offset_from_rva(image.directories[i].virtual_address)) {
+                update(*offset, image.directories[i].size);
+            }
+        }
+        const u64 end = sat_add(best_offset, best_size);
+        if (len_ > end) image.overlay_start = end;
     }
 
 private:
@@ -344,10 +372,12 @@ private:
         rd16(nt + 6, number_of_sections);
         rd32(nt + 8, image.timestamp);
         rd16(nt + 20, size_of_optional);
+        size_of_optional_ = size_of_optional;
         rd16(nt + 22, image.characteristics);
         machine_ = image.machine;
 
         const u64 opt = nt + 24;
+        optional_offset_ = opt;  // pefile OPTIONAL_HEADER.get_file_offset()
         const u64 sections_offset = opt + size_of_optional;
         const u64 available = opt >= len_ ? 0 : std::min<u64>(len_ - opt, 0x200);
         // pefile reads the optional header, and if it is cut short but at least 69 bytes
@@ -888,6 +918,8 @@ private:
     u64 image_base_ = 0;
     u32 size_of_image_ = 0;
     u64 header_len_ = 0;
+    u64 optional_offset_ = 0;
+    u16 size_of_optional_ = 0;
     std::vector<Sec> secs_;
     int last_used_ = -1;
     u32 total_import_symbols_ = 0;

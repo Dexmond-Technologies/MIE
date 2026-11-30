@@ -146,6 +146,17 @@ int main(int argc, char** argv) {
                                            {"entropy", exact(a.overlay_entropy.entropy)},
                                            {"certificate_excluded", a.overlay_entropy.certificate_excluded}};
             line["section_at_rva"] = at_rva;
+            // D-14: pefile's get_overlay_data_start_offset, and the overlay parts of the analysis
+            // with real overlay detection (the reference with the method name it meant).
+            line["overlay_start"] = image.overlay_start ? json(*image.overlay_start) : json(nullptr);
+            mie::pe::AnalysisOptions d14_options;
+            d14_options.d14_overlay = true;
+            const mie::pe::Analysis d14 = mie::pe::analyze(image, data, packer_rules, d14_options);
+            line["d14"] = json{{"overlay", json{{"present", d14.overlay.present}, {"size", d14.overlay.size}}},
+                               {"overlay_entropy", json{{"size", d14.overlay_entropy.size},
+                                                        {"entropy", exact(d14.overlay_entropy.entropy)},
+                                                        {"certificate_excluded", d14.overlay_entropy.certificate_excluded}}},
+                               {"warnings", d14.warnings}};
             // the head-window analysis of an oversize file: the import table alone
             line["head"] = json{{"imports", import_list(head.imports)},
                                 {"api_chains", head.api_chains},

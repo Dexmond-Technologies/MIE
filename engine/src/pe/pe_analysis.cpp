@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <system_error>
+#include <utility>
 #include <set>
 #include <string_view>
 
@@ -13,6 +16,22 @@ namespace mie::pe {
 namespace {
 
 using std::string_view;
+
+// D-14: pe_analyzer.py:637 (the overlay warning, more than 1 MiB) and :17 MAX_OVERLAY_ENTROPY_BYTES.
+constexpr std::uint64_t kOverlayWarningBytes = 1024 * 1024;
+constexpr std::uint64_t kMaxOverlayEntropyBytes = 32ull * 1024 * 1024;
+
+// Python's round(x, 4): the correctly rounded 4-place decimal of x, read back. std::to_chars
+// rounds the exact binary value, as Python does (x * 10000 then std::round can differ by an ulp).
+double round4(double x) {
+    char text[64];
+    const std::to_chars_result written = std::to_chars(text, text + sizeof text, x, std::chars_format::fixed, 4);
+    double back = x;
+    if (written.ec == std::errc{}) {
+        std::from_chars(text, written.ptr, back);
+    }
+    return back;
+}
 
 // ---- the reference's lists, copied exactly (line numbers: dexmond_mie/pe_analyzer.py at ff313e2) ----
 // Stored via MIE_INTERNAL_STR so MIE's own worker binary does not embed plaintext packer/API
@@ -546,7 +565,16 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
     if (out.tls_callbacks) {
         out.warnings.emplace_back("PE uses TLS Callbacks to execute code before main entry point");
     }
-    // The overlay warning of pe_analyzer.py:636-638 can never be produced: see D-14 below.
+    // pe_analyzer.py:636-638, the overlay warning: never produced in parity (D-14 below).
+    if (options.d14_overlay && image.overlay_start && data.size() > *image.overlay_start) {
+        out.overlay.present = true;
+        out.overlay.size = data.size() - *image.overlay_start;
+        if (out.overlay.size > kOverlayWarningBytes) {
+            out.warnings.push_back("Significant PE overlay data detected (" +
+                                   std::to_string(out.overlay.size / (1024 * 1024)) +
+                                   " MB appended past last section)");
+        }
+    }
 
     // parse_certificate_table, pe_analyzer.py:343-403 (computed by the reader)
     out.certificate_present = image.certificates.present;
@@ -558,8 +586,39 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
     // 2024.8.26 does not have; the AttributeError is swallowed. The reference therefore reports
     // "no overlay" and an overlay entropy of size 0 for EVERY file. Reproduced as is; real
     // overlay detection belongs to the stage 1 profile and is measured on its own.
-    out.overlay = OverlayInfo{};
-    out.overlay_entropy = OverlayEntropy{};
+    //
+    // D-14 (stage 1): get_overlay_entropy as the reference meant it. The pieces from the overlay
+    // start to the end of the file; a VALID certificate table at or after the start is cut out,
+    // only the spans its DER lengths declare; the entropy is taken over at most
+    // MAX_OVERLAY_ENTROPY_BYTES of what is left and rounded to 4 places. (D-12 later narrows
+    // "valid" to "verified".)
+    if (!options.d14_overlay || !image.overlay_start) {
+        return out;
+    }
+    const std::uint64_t start = *image.overlay_start;
+    const std::uint64_t end = data.size();
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> pieces{{start, end}};
+    if (image.certificates.valid && image.certificates.offset >= start) {
+        pieces.clear();
+        std::uint64_t pos = start;
+        for (const Range& span : image.certificates.spans) {
+            pieces.emplace_back(pos, span.begin);
+            pos = std::min<std::uint64_t>(span.end, end);
+            // A valid table lies inside the file, so pos >= span.begin; guarded all the same.
+            out.overlay_entropy.certificate_excluded += pos > span.begin ? pos - span.begin : 0;
+        }
+        pieces.emplace_back(pos, end);
+    }
+    std::vector<std::uint8_t> blob;
+    for (const auto& [a, b] : pieces) {
+        if (b <= a) continue;
+        out.overlay_entropy.size += b - a;
+        const std::uint64_t room = kMaxOverlayEntropyBytes - std::min<std::uint64_t>(blob.size(), kMaxOverlayEntropyBytes);
+        const std::uint64_t take = std::min<std::uint64_t>(b - a, room);
+        blob.insert(blob.end(), data.begin() + static_cast<std::ptrdiff_t>(a),
+                    data.begin() + static_cast<std::ptrdiff_t>(a + take));
+    }
+    out.overlay_entropy.entropy = blob.empty() ? 0.0 : round4(shannon_entropy(blob));
     return out;
 }
 

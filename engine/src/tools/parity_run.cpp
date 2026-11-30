@@ -180,6 +180,7 @@ int main(int argc, char** argv) {
     options.d4_no_dll_zero_entry = table.switches.d4_no_dll_zero_entry;                // false in parity
     options.d5_whole_file = table.switches.d5_whole_file;                              // false in parity
     options.d6_protected_eicar = table.switches.d6_protected_eicar;                    // false in parity
+    options.d14_overlay = table.switches.d14_overlay;                                  // false in parity
     const mie::UnavailableSignatureVerifier no_signatures;
     std::unique_ptr<mie::AuthenticodeSignatureVerifier> signatures;
     if (with_signatures) {

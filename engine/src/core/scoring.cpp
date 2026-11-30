@@ -91,7 +91,8 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
                                {"d11_exact_api_positions", &s.d11_exact_api_positions},
                                {"d4_no_dll_zero_entry", &s.d4_no_dll_zero_entry},
                                {"d5_whole_file", &s.d5_whole_file},
-                               {"d6_protected_eicar", &s.d6_protected_eicar}},
+                               {"d6_protected_eicar", &s.d6_protected_eicar},
+                               {"d14_overlay", &s.d14_overlay}},
                               error)) {
         return false;
     }

@@ -50,12 +50,12 @@ struct ResourceSlack {         // resource_slack_entropy(section)
     double entropy = 0.0;
 };
 
-struct OverlayInfo {           // get_overlay_info(): parity, never present
+struct OverlayInfo {           // get_overlay_info(): parity never present; D-14 real
     bool present = false;
     std::uint64_t size = 0;
 };
 
-struct OverlayEntropy {        // get_overlay_entropy(): parity, always size 0
+struct OverlayEntropy {        // get_overlay_entropy(): parity always size 0; D-14 real
     std::uint64_t size = 0;
     double entropy = 0.0;
     std::uint64_t certificate_excluded = 0;
@@ -104,6 +104,9 @@ struct AnalysisOptions {
     bool d3_imports = false;
     // D-4 (F-10): "Entry point is zero" is not reported for a DLL (FILE_HEADER.Characteristics 0x2000).
     bool d4_no_dll_zero_entry = false;
+    // D-14: the overlay is found (pefile's get_overlay_data_start_offset, the method the reference
+    // meant), so the overlay warning (> 1 MiB) and the overlay entropy are real.
+    bool d14_overlay = false;
     // D-2 import precision: System Hooking / Keylogging Chain requires an actual keystroke-capture
     // API (GetAsyncKeyState, GetKeyState, GetKeyboardState, GetRawInputData, ToUnicode/ToAscii)
     // rather than GetForegroundWindow alone (common in legitimate Win32 GUI/installer code).
