@@ -1259,6 +1259,19 @@ def main():
         if not shown:
             hard.append(f'SC-L1: expired_pinned_root does not show a walker cap refused by the second check: '
                         f'shipped {s_line!r}, options-default {d_line!r}')
+        # SC-L1-C1: the control. Off Windows the same signed() construction over the unexpired root
+        # must AGREE, so the refusal above comes from the one difference (the root's dates) and not
+        # from a second check that refuses everything. (On Windows WinVerifyTrust refuses both: the
+        # throwaway roots are not in the system store.)
+        if sys.platform != 'win32':
+            c_line = shipped.get('valid_sha256')
+            control = cap_of(c_line) and c_line.get('second_check') is True
+            print(f"{'PASS' if control else 'FAIL'}  SC-L1 control valid_sha256: walker cap {cap_of(c_line)}, "
+                  f"second check {None if c_line is None else c_line.get('second_check')} "
+                  f"({None if c_line is None else c_line.get('second_check_reason')!r})")
+            if not control:
+                hard.append(f'SC-L1: the control valid_sha256 does not keep the cap with an agreeing second check: '
+                            f'{c_line!r}')
 
     print(f'seed {SEED}; named cases {len(cases)}; damaged variants {len(variants)}')
     print('reference statuses over all inputs:', json.dumps(counts, sort_keys=True))
