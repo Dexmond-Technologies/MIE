@@ -186,42 +186,52 @@ def control_statuses(records, field='empty_path'):
 
 
 def revocation_measurements(probe, subject):
-    """R-REV, reviewer B-4477. No network anywhere. (a) whole-chain revocation from cached data only.
-    (d) the subject's OWN leaf certificate in CurrentUser\\Disallowed: explicit distrust expected
+    """R-REV, reviewer B-4477 and B-4539. No network anywhere. (a) whole-chain revocation from cached
+    data only. (d) the subject's OWN leaf certificate in a Disallowed store, first CurrentUser, then
+    LocalMachine (where Windows' automatic disallowed list lives): explicit distrust expected
     (0x800B0111 TRUST_E_EXPLICIT_DISTRUST), then the leaf is removed and the store's count printed.
-    Returns False only when the leaf could not be removed again."""
+    Returns False only when a leaf this run added could not be removed again."""
     here, container = control_statuses(probe_records(probe, ['revocation', subject]), 'wholechain_empty_path')
     print(f'R-REV (a) whole-chain revocation, cached data only, empty path: in this process {here}; '
           f'in the AppContainer {container}')
-    # (d) changes the caller's own certificate store: CI runners only (reviewer B-4478); the probe
-    # refuses it elsewhere too.
+    # (d) changes a certificate store of the machine it runs on: GitHub-hosted CI runners only
+    # (reviewer B-4478); the probe refuses it elsewhere too.
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         print('R-REV (d) NOT RUN: not a CI runner (GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted '
               'are both required)')
         return True
-    added = probe_records(probe, ['disallow', 'add', subject])
+    cleaned = True
+    for store, label in (('user', 'CurrentUser'), ('machine', 'LocalMachine')):
+        cleaned = disallow_measurement(probe, subject, store, label) and cleaned
+    return cleaned
+
+
+def disallow_measurement(probe, subject, store, label):
+    """R-REV (d) with one Disallowed store. False only when the leaf this run added stayed there."""
+    tag = f'R-REV (d) {label}'
+    added = probe_records(probe, ['disallow', 'add', subject, store])
     add = next((r for r in added if r.get('record') == 'disallow'), {})
-    print(f"R-REV (d) setup: leaf sha1 {add.get('leaf_sha1_thumbprint')} into CurrentUser\\Disallowed: added "
+    print(f"{tag} setup: leaf sha1 {add.get('leaf_sha1_thumbprint')} into {label}\\Disallowed: added "
           f"{add.get('added')}; count before {add.get('count_before')}, after {add.get('count_after')}"
           + (f"; error {add['error']}" if 'error' in add else ''))
     if not add.get('added'):
-        print('R-REV (d): NOT SHOWN (the leaf was not added by this run; nothing is removed)')
+        print(f'{tag}: NOT SHOWN (the leaf was not added by this run; nothing is removed)')
         return True
     removed_ok = False
     try:
         here, container = control_statuses(probe_records(probe, ['control', subject]))
         for where, status in (('in this process', here), ('in the AppContainer', container)):
             distrust = status is not None and status.upper() == '0X800B0111'
-            print(f"R-REV (d) leaf disallowed, empty path, {where}: status {status} "
+            print(f"{tag} leaf disallowed, empty path, {where}: status {status} "
                   f"{'EXPLICIT DISTRUST SHOWN' if distrust else 'explicit distrust NOT SHOWN'}")
     finally:
-        gone = probe_records(probe, ['disallow', 'remove', subject])
+        gone = probe_records(probe, ['disallow', 'remove', subject, store])
         remove = next((r for r in gone if r.get('record') == 'disallow'), {})
         removed_ok = bool(remove.get('removed'))
-        print(f"R-REV (d) clean-up: leaf removed {remove.get('removed')}; count before {remove.get('count_before')}, "
+        print(f"{tag} clean-up: leaf removed {remove.get('removed')}; count before {remove.get('count_before')}, "
               f"after {remove.get('count_after')}" + (f"; error {remove['error']}" if 'error' in remove else ''))
     here, container = control_statuses(probe_records(probe, ['control', subject]))
-    print(f'R-REV (d) after the clean-up, the original again: in this process {here}; in the AppContainer {container}')
+    print(f'{tag} after the clean-up, the original again: in this process {here}; in the AppContainer {container}')
     return removed_ok
 
 
@@ -374,7 +384,7 @@ def main():
     # The measurement never fails; an ACCEPTED control does (the mode would accept what it must refuse),
     # and so does a leaf this run put into the Disallowed store and could not take out again.
     if not cleaned:
-        print('FAIL  the leaf added to CurrentUser\\Disallowed could not be removed')
+        print('FAIL  a leaf added to a Disallowed store could not be removed')
     return 1 if any(v is False for v in results.values()) or not cleaned else 0
 
 

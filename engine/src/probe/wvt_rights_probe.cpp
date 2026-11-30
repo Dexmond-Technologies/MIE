@@ -16,9 +16,9 @@
 //   mie-wvt-rights-probe revocation FILE
 //       R-REV (a), reviewer B-4477: whole-chain revocation from CACHED data only, empty path, in
 //       this process and in the AppContainer child. No network anywhere.
-//   mie-wvt-rights-probe disallow add|remove FILE
+//   mie-wvt-rights-probe disallow add|remove FILE [user|machine]
 //       R-REV (d): puts FILE's own signer certificate into, or takes it out of, the CurrentUser
-//       Disallowed store; prints the store's count before and after. Refused unless
+//       (default) or the LocalMachine Disallowed store; prints the store's count before and after. Refused unless
 //       GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted (GitHub-hosted CI runners only,
 //       reviewer B-4478).
 //   mie-wvt-rights-probe child MODE
@@ -584,10 +584,11 @@ int count_certificates(HCERTSTORE store) {
 // The asks in between run in a separate process (control FILE), so this process's chain engine plays
 // no part. "remove" deletes only an entry equal to this file's leaf; the caller removes only what its
 // own add put there.
-int disallow(const std::string& action, const std::filesystem::path& subject) {
+int disallow(const std::string& action, const std::filesystem::path& subject, bool machine) {
     json line;
     line["record"] = "disallow";
     line["action"] = action;
+    line["store"] = machine ? "LocalMachine\\Disallowed" : "CurrentUser\\Disallowed";
     // Only on a CI runner (reviewer B-4478): a crash between add and remove on a person's own computer
     // would leave a real publisher's certificate distrusted there.
     // Both must hold: GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted (GitHub's own throwaway
@@ -614,9 +615,13 @@ int disallow(const std::string& action, const std::filesystem::path& subject) {
     if (::CertGetCertificateContextProperty(leaf, CERT_SHA1_HASH_PROP_ID, thumb, &thumb_size)) {
         line["leaf_sha1_thumbprint"] = hex_bytes(thumb, thumb_size);
     }
-    HCERTSTORE disallowed = ::CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_CURRENT_USER, L"Disallowed");
+    // LocalMachine\Disallowed is where Windows' automatic disallowed-certificate list lives (B-4539).
+    HCERTSTORE disallowed = ::CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                                            machine ? CERT_SYSTEM_STORE_LOCAL_MACHINE : CERT_SYSTEM_STORE_CURRENT_USER,
+                                            L"Disallowed");
     if (disallowed == nullptr) {
-        line["error"] = win_error("CertOpenStore(CurrentUser Disallowed)", ::GetLastError());
+        line["error"] = win_error(machine ? "CertOpenStore(LocalMachine Disallowed)" : "CertOpenStore(CurrentUser Disallowed)",
+                                  ::GetLastError());
         ::CertFreeCertificateContext(leaf);
         print(line);
         return 1;
@@ -655,9 +660,11 @@ bool own_path(std::filesystem::path& out) {
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "child") return child(argv[2]);
-    if (argc == 4 && std::string(argv[1]) == "disallow" &&
+    if ((argc == 4 || argc == 5) && std::string(argv[1]) == "disallow" &&
         (std::string(argv[2]) == "add" || std::string(argv[2]) == "remove")) {
-        return disallow(argv[2], std::filesystem::path(argv[3]));
+        const std::string store = argc == 5 ? argv[4] : "user";
+        if (store != "user" && store != "machine") return 2;
+        return disallow(argv[2], std::filesystem::path(argv[3]), store == "machine");
     }
     if (argc == 3) {
         const std::string command = argv[1];
@@ -670,7 +677,7 @@ int main(int argc, char** argv) {
                                         : revocation(self, subject);
         }
     }
-    std::fputs("usage: mie-wvt-rights-probe measure FILE | control FILE | revocation FILE | disallow add|remove FILE"
+    std::fputs("usage: mie-wvt-rights-probe measure FILE | control FILE | revocation FILE | disallow add|remove FILE [user|machine]"
                " | child MODE\n", stderr);
     return 2;
 }
