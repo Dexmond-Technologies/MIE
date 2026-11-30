@@ -28,12 +28,15 @@ import time
 from pathlib import Path
 
 from common_checks import (
+    LINUX_PACKAGE_PROGRAMS,
     PINS_PATH,
     REPO_ROOT,
     check_licenses_and_notices,
     check_wording,
     check_worker_and_no_forbidden_programs,
     find_created_keys_or_signatures,
+    is_allowed_program,
+    is_program,
 )
 
 results: list[tuple[str, str, str]] = []
@@ -223,8 +226,10 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
             expected_files_modes[f"/opt/dexmond-mie/licenses/{lib_name}-LICENSE.txt"] = 0o644
 
     before = snapshot_system_tree()
+    usr_bin_before = set(os.listdir("/usr/bin"))
     run_root_cmd(["dpkg", "-i", str(deb_path)])
     after_install = snapshot_system_tree()
+    usr_bin_after = set(os.listdir("/usr/bin"))
 
     # ---- L-3 -------------------------------------------------------------------------
     l3_errors: list[str] = []
@@ -393,17 +398,49 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         ]
         if extra_xattrs:
             l9_errors.append(f"unexpected extra capabilities/ACLs on mie-worker: {extra_xattrs}")
+            # Diagnostic only (reviewer r-01, B-5110 (a1)): L-9 still fails; this shows where the ACL comes from.
+            acl_paths = [str(wkr_path), "/opt/dexmond-mie", "/opt"]
+            if shutil.which("getfacl"):
+                for acl_path in acl_paths:
+                    shown = subprocess.run(["getfacl", "-p", acl_path], capture_output=True, text=True)
+                    print(f"--- getfacl -p {acl_path} (rc={shown.returncode}) ---\n"
+                          f"{shown.stdout.rstrip()}{shown.stderr.rstrip()}\n--- end getfacl ---", flush=True)
+            else:
+                for acl_path in acl_paths:
+                    for attr in ("system.posix_acl_access", "system.posix_acl_default"):
+                        try:
+                            raw = os.getxattr(acl_path, attr).hex()
+                        except OSError as exc:
+                            raw = f"absent ({errno.errorcode.get(exc.errno, exc.errno)})"
+                        print(f"xattr {attr} of {acl_path}: {raw}", flush=True)
     if Path("/usr/bin/mie-worker").exists():
         l9_errors.append("/usr/bin/mie-worker should not exist")
 
-    opt_ok, opt_detail = check_worker_and_no_forbidden_programs(Path("/opt/dexmond-mie"), "")
+    # The installed folder also holds the desktop sign-in launcher, accepted only at that exact path;
+    # the stage and tar trees get no such exception.
+    opt_ok, opt_detail = check_worker_and_no_forbidden_programs(
+        Path("/opt/dexmond-mie"), "", installer_programs=LINUX_PACKAGE_PROGRAMS
+    )
     if not opt_ok:
         l9_errors.append(opt_detail)
-    bin_ok, bin_detail = check_worker_and_no_forbidden_programs(
-        Path("/usr/bin"), "", require_worker=False
+
+    # /usr/bin: only what this package put there (reviewer r-01, B-5110 (c)). Every entry that is new
+    # since the install must be owned by dexmond-mie, and every program the package owns there must
+    # be on the allowlist.
+    owned = subprocess.run(["dpkg-query", "-L", "dexmond-mie"], check=True, capture_output=True, text=True)
+    owned_usr_bin = sorted(
+        ln.strip() for ln in owned.stdout.splitlines() if ln.strip().startswith("/usr/bin/") and ln.strip() != "/usr/bin/"
     )
-    if not bin_ok:
-        l9_errors.append(bin_detail)
+    new_in_usr_bin = sorted(usr_bin_after - usr_bin_before)
+    not_owned = [name for name in new_in_usr_bin if f"/usr/bin/{name}" not in owned_usr_bin]
+    if not_owned:
+        l9_errors.append(f"new entries in /usr/bin not owned by dexmond-mie: {not_owned}")
+    owned_not_allowed = [
+        p for p in owned_usr_bin if is_program(Path(p)) and not is_allowed_program(Path(p))
+    ]
+    if owned_not_allowed:
+        l9_errors.append(f"programs outside the allowlist installed by dexmond-mie in /usr/bin: {owned_not_allowed}")
+    print(f"L-9 /usr/bin: new entries {new_in_usr_bin}; owned by dexmond-mie {owned_usr_bin}", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="mie-forbid-selftest-") as tmp_forbid:
         tp = Path(tmp_forbid)
@@ -416,6 +453,23 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
             bf.unlink()
             if det_ok:
                 l9_errors.append(f"detector failed to catch {bad_name}")
+        # The launcher exception is exact: accepted at the top of an installed tree only.
+        (tp / "sub").mkdir()
+        for case, rel, installer_programs, want_ok in (
+            ("installed tree, top level", "mie-autostart", LINUX_PACKAGE_PROGRAMS, True),
+            ("stage or tar tree (no exception)", "mie-autostart", (), False),
+            ("another name", "mie-autostarter", LINUX_PACKAGE_PROGRAMS, False),
+            ("in a subfolder", "sub/mie-autostart", LINUX_PACKAGE_PROGRAMS, False),
+        ):
+            case_file = tp / rel
+            case_file.write_bytes(b"\x7fELF")
+            det_ok, det_detail = check_worker_and_no_forbidden_programs(
+                tp, "", installer_programs=installer_programs
+            )
+            case_file.unlink()
+            print(f"L-9 launcher self-test, {case}: {rel} -> {'accepted' if det_ok else 'refused'}", flush=True)
+            if det_ok != want_ok:
+                l9_errors.append(f"launcher exception self-test wrong for {case} ({rel}): {det_detail}")
 
     record(
         tag("L-9"),

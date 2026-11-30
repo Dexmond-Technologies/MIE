@@ -87,6 +87,12 @@ ALLOWED_PROGRAMS = ("mie-service", "mie", "mie-worker", "mie-ui")
 # it). Allowed only in the installed tree and only at this exact path; never in a staged tree.
 WINDOWS_INSTALLER_PROGRAMS = ("unins000.exe",)
 
+# Programs the Linux .deb installs into /opt/dexmond-mie besides the allowlist, by exact path relative
+# to that folder: the desktop sign-in launcher (build_linux_packages.py; L-3 requires it, L-5 tests
+# that it refuses UID 0). Allowed only in the INSTALLED /opt/dexmond-mie tree, never in a staged or
+# unpacked tar tree.
+LINUX_PACKAGE_PROGRAMS = ("mie-autostart",)
+
 
 def is_program(path: Path) -> bool:
     """A Windows .exe, or on Linux an ELF file or a file with an execute bit, that is not a shared
