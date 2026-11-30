@@ -45,10 +45,13 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 SEED = 20261123
 PROBE = sys.argv[1]
 REPO = sys.argv[2]
+# Optional (builds with the rules engine): mie-parity-run, for D-24's Linux half (reviewer's T-2).
+PARITY_RUN = sys.argv[3] if len(sys.argv) > 3 else None
 sys.path.insert(0, REPO)
 
 from cryptography import x509  # noqa: E402
@@ -973,6 +976,49 @@ def options_default_part(defaulted, settings_of, shipped, named, cap_of):
     return hard
 
 
+def d24_part(signed_pe, tmp, roots_path, pinned, policy_path):
+    """D-24 (reviewer's T-2): with the test root and policy, the ENGINE in-process (mie-parity-run,
+    stage 1 table, its switches as the worker takes them) caps a test-signed allowed program, and a
+    zip holding it shows its member's cap (a zero-weight "signature_cap" finding naming the member).
+    Linux: both REQUIRED (the second check works on the bytes). Windows: printed only; an archive
+    member never gets the cap there (no handle), shown through the installed worker."""
+    hard = []
+    print('--- D-24: the cap of an archive member, through the engine in-process ---')
+    if not PARITY_RUN:
+        # The ctest registration of a build with the rules engine always passes it; a direct call
+        # (the signature-recipe job) does not, and that is not this case's evidence.
+        print('NOT RUN  D-24 Linux half: mie-parity-run not given (not the ctest run of a rules build)')
+        return hard
+    corpus = os.path.join(tmp, 'd24')
+    os.mkdir(corpus)
+    with open(os.path.join(corpus, 'signed.exe'), 'wb') as f:
+        f.write(signed_pe)
+    with zipfile.ZipFile(os.path.join(corpus, 'member.zip'), 'w', zipfile.ZIP_STORED) as z:
+        z.writestr('signed.exe', signed_pe)
+    out, details = os.path.join(tmp, 'd24.jsonl'), os.path.join(tmp, 'd24.details.jsonl')
+    data = os.path.join(REPO, 'engine', 'data')
+    done = subprocess.run([PARITY_RUN, '--corpus', corpus, '--out', out, '--details', details,
+                           '--rules', os.path.join(data, 'rules-stage1'),
+                           '--reputation', os.path.join(REPO, 'data', 'reputation.json'),
+                           '--scoring', os.path.join(data, 'scoring.stage1.json'),
+                           '--signature-roots', roots_path, '--signature-pin', pinned,
+                           '--signature-policy', policy_path], capture_output=True, timeout=600)
+    if done.returncode != 0:
+        return [f'D-24: mie-parity-run failed ({done.returncode}): {done.stderr[-400:]!r}']
+    with open(details, encoding='utf-8') as f:
+        lines = {json.loads(x)['path']: json.loads(x) for x in f if x.strip()}
+    def caps(name):
+        return [f['description'] for f in (lines.get(name) or {}).get('findings', []) if f['category'] == 'signature_cap']
+    own, member = caps('signed.exe'), caps('member.zip')
+    print(f"D-24 {'Linux' if os.name != 'nt' else 'Windows'}: signed.exe cap findings {own}; member.zip {member}")
+    if os.name != 'nt':
+        ok = len(own) == 1 and len(member) == 1 and member[0].startswith('Archive member signed.exe: ')
+        print(f"{'PASS' if ok else 'FAIL'}  D-24 Linux half: the program and the archive member are capped")
+        if not ok:
+            hard.append(f'D-24: Linux cap of the program {own!r}, of the member {member!r}')
+    return hard
+
+
 def main():
     from dexmond_mie import signature as ref
     cases, variants, roots_pem, policy, mutations = build_cases()
@@ -1272,6 +1318,7 @@ def main():
             if not control:
                 hard.append(f'SC-L1: the control valid_sha256 does not keep the cap with an agreeing second check: '
                             f'{c_line!r}')
+        hard.extend(d24_part(dict(inputs)['valid_sha256'], tmp, roots_path, pinned, policy_path))
 
     print(f'seed {SEED}; named cases {len(cases)}; damaged variants {len(variants)}')
     print('reference statuses over all inputs:', json.dumps(counts, sort_keys=True))

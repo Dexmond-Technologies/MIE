@@ -737,6 +737,13 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
                 coverage_reasons.push_back("nested archive incomplete: " + member.name);
             }
             ++members_scanned;
+            // A member's signature cap shows in the archive's raw output too (2-A1), weight 0.
+            for (const Finding& member_finding : sub.result.findings) {
+                if (member_finding.category == "signature_cap") {
+                    scorer.add_finding("signature_cap", "Archive member " + member.name + ": " + member_finding.description,
+                                       0, "signature_cap");
+                }
+            }
             if (sub.result.score > worst_score) {
                 worst_score = sub.result.score;
                 worst_member = member.name;

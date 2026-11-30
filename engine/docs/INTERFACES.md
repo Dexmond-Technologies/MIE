@@ -90,9 +90,9 @@ Operations of version 1:
 | op | built | request body | response body |
 |---|---|---|---|
 | `ping` | yes | none | `{"ok":true,"pong":true}` |
-| `status` | yes | none | `ok`, `service`, `version`, `protocol`, `result_schema`, `pid`, `engine` (`starting` until the first worker is ready, then `ready`, or `unavailable` when no worker could be made ready), `engine_detail` (why, when unavailable), `monitoring`, `rules` (`ON`, `DEGRADED`, `OFF`), `profile`, `rules_sha256` (both empty when unavailable), `reputation_sha256` (the reputation list pinned into this build) |
+| `status` | yes | none | `ok`, `service`, `version`, `protocol`, `result_schema`, `pid`, `engine` (`starting` until the first worker is ready, then `ready`, or `unavailable` when no worker could be made ready), `engine_detail` (why, when unavailable), `monitoring`, `rules` (`ON`, `DEGRADED`, `OFF`), `profile`, `rules_sha256` (both empty when unavailable), `reputation_sha256` (the reputation list pinned into this build), `trusted_publishers_sha256` (the publisher list pinned into this build), `signature_check` (how the publisher cap's second check works on this system, including what it does not do: online revocation) |
 | `shutdown` | yes | none | `{"ok":true,"stopping":true}` |
-| `scan` | yes (S4) | `{"path": text}`: exactly this field; UTF-8; an absolute path | `{"ok":true,"result":` a result in format 2 `}`. Refused: `{"ok":false,"error":E}` with E = `bad_request`, `bad_path` (empty, NUL, longer than 32,767 bytes), `path_not_absolute`, `engine_starting` (still starting after 120 s), `engine_unavailable` (with `detail`), `answer_not_sent` (the result did not fit a frame). A path that cannot be opened as a regular file (missing, link, folder, device) is not an error: its result is `not_scanned` with the reason. |
+| `scan` | yes (S4) | `{"path": text}`: exactly this field; UTF-8; an absolute path | `{"ok":true,"result":` a result in format 2 `,"measured":{"total_ms","worker_run_ms","wait_ready_ms","peak_memory_bytes","attempts"}}` (`measured`: numbers the service measured for this file, milliseconds and bytes; 0 where not known; not part of the result format). Refused: `{"ok":false,"error":E}` with E = `bad_request`, `bad_path` (empty, NUL, longer than 32,767 bytes), `path_not_absolute`, `engine_starting` (still starting after 120 s), `engine_unavailable` (with `detail`), `answer_not_sent` (the result did not fit a frame). A path that cannot be opened as a regular file (missing, link, folder, device) is not an error: its result is `not_scanned` with the reason. |
 | `quarantine.list`, `quarantine.add`, `quarantine.restore`, `quarantine.delete` | no (reserved) | | |
 | `trusted.list`, `trusted.add`, `trusted.remove` | no (reserved) | | |
 | anything else | | | `{"ok":false,"error":"unknown_op"}` |
@@ -127,7 +127,7 @@ another account, 7 the data is not this release's, 8 its own folder cannot be fo
 followed; each non-folder entry is sent to the service, which reports links and special files as
 not scanned). One line per file: the verdict (with the score) or `NOT FULLY SCANNED: reason` or
 `NOT SCANNED: reason`, then the path; with `--json` one object per line, `{"path", "label",
-"result"}`. Exit code: 2 if any file is MALICIOUS; else 3 if any file was not fully scanned, not
+"result", "measured"}`. Exit code: 2 if any file is MALICIOUS; else 3 if any file was not fully scanned, not
 scanned or could not be asked about; else 1 if any is SUSPICIOUS; else 0 (design D-9). A usage
 error of `scan` exits 3, never 2. When the service could not be asked about any file: 4, 5 or 6 as for the
 other operations.

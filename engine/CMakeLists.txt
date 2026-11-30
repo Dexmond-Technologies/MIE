@@ -222,7 +222,7 @@ if(MIE_WITH_RULES)
   target_link_libraries(mie_engine PUBLIC mie_core mie_rules mie_pe_analysis mie_archive)
 
   add_executable(mie-parity-run src/tools/parity_run.cpp)
-  target_link_libraries(mie-parity-run PRIVATE mie_engine)
+  target_link_libraries(mie-parity-run PRIVATE mie_engine mie_signature)
 
   # ---- the worker: the confined process that parses untrusted bytes, and its parent side ----
   add_library(mie_worker_protocol STATIC src/worker/protocol.cpp)
@@ -376,9 +376,15 @@ if(MIE_BUILD_TESTS)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pe_analysis_parity.py
                    $<TARGET_FILE:mie-pe-analysis-probe> ${MIE_REPO_ROOT})
   set_tests_properties(pe_analysis_parity PROPERTIES TIMEOUT 1200)
-  add_test(NAME signature_parity
-           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signature_parity.py
-                   $<TARGET_FILE:mie-signature-probe> ${MIE_REPO_ROOT})
+  if(MIE_WITH_RULES)  # D-24's Linux half runs the engine in-process through mie-parity-run (T-2)
+    add_test(NAME signature_parity
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signature_parity.py
+                     $<TARGET_FILE:mie-signature-probe> ${MIE_REPO_ROOT} $<TARGET_FILE:mie-parity-run>)
+  else()
+    add_test(NAME signature_parity
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signature_parity.py
+                     $<TARGET_FILE:mie-signature-probe> ${MIE_REPO_ROOT})
+  endif()
   set_tests_properties(signature_parity PROPERTIES TIMEOUT 1800)
   add_test(NAME archive_parity
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_parity.py

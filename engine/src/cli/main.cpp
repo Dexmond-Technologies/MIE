@@ -200,9 +200,10 @@ struct Tally {
 // One file: asks the service, prints one line, counts it.
 void scan_one(Client& client, const fs::path& path, bool as_json, Tally& tally) {
     const std::string text = utf8_of(path);
+    json measured = nullptr;
     auto report = [&](const std::string& label, const json& detail) {
         if (as_json) {
-            std::printf("%s\n", json{{"path", text}, {"result", detail}, {"label", label}}
+            std::printf("%s\n", json{{"path", text}, {"result", detail}, {"label", label}, {"measured", measured}}
                                     .dump(-1, ' ', true, json::error_handler_t::replace)
                                     .c_str());
         } else {
@@ -228,6 +229,9 @@ void scan_one(Client& client, const fs::path& path, bool as_json, Tally& tally) 
         return;
     }
     const json& result = answer["result"];
+    if (answer.contains("measured") && answer["measured"].is_object()) {
+        measured = answer["measured"];
+    }
     const std::string state = result.value("state", std::string());
     const std::string verdict = result.value("verdict", std::string());
     const int score = result.value("score", 0);

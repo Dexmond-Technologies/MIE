@@ -2,6 +2,11 @@
 //
 //   mie-parity-run --corpus DIR --out FILE.jsonl --rules DIR --reputation FILE --scoring FILE
 //                  [--no-reputation] [--details FILE.jsonl]
+//                  [--signature-roots PEM --signature-pin SHA256 --signature-policy JSON]
+//
+// With the three --signature-* arguments (TESTS: a throwaway root and policy) the engine checks
+// signatures with mie::AuthenticodeSignatureVerifier, its options taken from the table's switches
+// as the worker takes them; without them every signature is "unavailable", as before.
 //
 // Scans every file below DIR with the engine and writes the result table in exactly the
 // format of engine/tools/parity/run_reference.py, so that engine/tools/parity/compare.py
@@ -24,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <span>
 #include <string>
 #include <system_error>
@@ -37,6 +43,8 @@
 #include "mie/result.hpp"
 #include "mie/rules.hpp"
 #include "mie/scoring.hpp"
+#include "mie/signature.hpp"
+#include "mie/signature_adapter.hpp"
 #include "mie/version.hpp"
 
 namespace {
@@ -88,7 +96,8 @@ std::string line_of(const json& record) {
 
 void usage() {
     std::fputs("usage: mie-parity-run --corpus DIR --out FILE.jsonl --rules DIR --reputation FILE --scoring FILE\n"
-               "                      [--no-reputation] [--details FILE.jsonl] [--times FILE.jsonl]\n",
+               "                      [--no-reputation] [--details FILE.jsonl] [--times FILE.jsonl]\n"
+               "                      [--signature-roots PEM --signature-pin SHA256 --signature-policy JSON]\n",
                stderr);
 }
 
@@ -96,6 +105,7 @@ void usage() {
 
 int main(int argc, char** argv) {
     std::string corpus, out_path, rules_dir, reputation_path, scoring_path, details_path, times_path;
+    std::string signature_roots, signature_pin, signature_policy;
     bool use_reputation = true;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -121,6 +131,12 @@ int main(int argc, char** argv) {
             ok = value(details_path);
         } else if (arg == "--times") {
             ok = value(times_path);
+        } else if (arg == "--signature-roots") {
+            ok = value(signature_roots);
+        } else if (arg == "--signature-pin") {
+            ok = value(signature_pin);
+        } else if (arg == "--signature-policy") {
+            ok = value(signature_policy);
         } else if (arg == "--no-reputation") {
             use_reputation = false;
         } else {
@@ -130,6 +146,11 @@ int main(int argc, char** argv) {
             usage();
             return 2;
         }
+    }
+    const bool with_signatures = !signature_roots.empty() || !signature_pin.empty() || !signature_policy.empty();
+    if (with_signatures && (signature_roots.empty() || signature_pin.empty() || signature_policy.empty())) {
+        usage();
+        return 2;
     }
     if (corpus.empty() || out_path.empty() || rules_dir.empty() || reputation_path.empty() || scoring_path.empty()) {
         usage();
@@ -153,7 +174,35 @@ int main(int argc, char** argv) {
     options.use_reputation = use_reputation;
     options.never_clean_when_incomplete = table.switches.never_clean_when_incomplete;  // false in parity
     const mie::UnavailableSignatureVerifier no_signatures;
-    const mie::Engine engine(table, *rules, reputation_text, options, &no_signatures);
+    std::unique_ptr<mie::AuthenticodeSignatureVerifier> signatures;
+    if (with_signatures) {
+        const mie::SignatureSwitches& from = table.switches.signature;
+        mie::signature::Options signature_options;
+        signature_options.verify_every_entry = from.verify_every_entry;
+        signature_options.accept_unread_fields = from.accept_unread_fields;
+        signature_options.signer_by_second_lookup = from.signer_by_second_lookup;
+        signature_options.accept_long_lengths = from.accept_long_lengths;
+        signature_options.accept_md5 = from.accept_md5;
+        signature_options.accept_malformed_page_hashes = from.accept_malformed_page_hashes;
+        signature_options.accept_leftovers = from.accept_leftovers;
+        signature_options.require_second_check = from.require_second_check;
+        if (!mie::signature::load_roots_file(signature_roots, signature_options)) {
+            std::fprintf(stderr, "mie-parity-run: %s\n", signature_options.roots_error.c_str());
+            return 2;
+        }
+        signature_options.pinned_sha256 = signature_pin;
+        std::string policy_text;
+        if (!read_file(signature_policy, policy_text)) {
+            std::fputs("mie-parity-run: cannot read the signature policy\n", stderr);
+            return 2;
+        }
+        signature_options.policy = mie::signature::load_policy(policy_text);
+        options.trusted_publishers = signature_options.policy.publishers;
+        signatures = std::make_unique<mie::AuthenticodeSignatureVerifier>(std::move(signature_options));
+    }
+    const mie::SignatureVerifier* verifier = signatures ? static_cast<const mie::SignatureVerifier*>(signatures.get())
+                                                        : static_cast<const mie::SignatureVerifier*>(&no_signatures);
+    const mie::Engine engine(table, *rules, reputation_text, options, verifier);
     if (!engine.usable(error)) {
         std::fprintf(stderr, "mie-parity-run: %s\n", error.c_str());
         return 2;
@@ -210,7 +259,8 @@ int main(int argc, char** argv) {
                          {"reputation_sha256",
                           mie::sha256_hex(std::span<const std::uint8_t>(
                               reinterpret_cast<const std::uint8_t*>(reputation_text.data()), reputation_text.size()))}}},
-        {"signature_checking", "not built: every signature is unavailable"},
+        {"signature_checking", with_signatures ? "AuthenticodeSignatureVerifier with the given roots and policy (TEST)"
+                                               : "none: every signature is unavailable"},
     };
     out << line_of(header);
 

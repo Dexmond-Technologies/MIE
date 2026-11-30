@@ -183,7 +183,8 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
             check('status says the engine is ready, with the rules ON and the approved reputation list',
                   status.get('engine') == 'ready' and status.get('monitoring') is False and status.get('rules') == 'ON'
                   and len(status.get('rules_sha256', '')) == 64 and status.get('profile') == 'stage1'
-                  and status.get('reputation_sha256') == APPROVED_REPUTATION_SHA256, f'({status})')
+                  and status.get('reputation_sha256') == APPROVED_REPUTATION_SHA256
+                  and 'revocation not checked' in status.get('signature_check', ''), f'({status})')
 
             files = os.path.join(tmp, 'files')
             os.mkdir(files)
@@ -202,6 +203,13 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
             verdict = lines[0]['result'].get('verdict') if len(lines) == 1 and lines[0].get('result') else None
             check('scan of a plain text file: CLEAN, exit 0', code == 0 and verdict == 'CLEAN',
                   f'(exit {code}: {out[:400]} {err})')
+            measured = lines[0].get('measured') if len(lines) == 1 else None
+            numeric = isinstance(measured, dict) and all(
+                isinstance(measured.get(k), (int, float)) and not isinstance(measured.get(k), bool)
+                for k in ('total_ms', 'worker_run_ms', 'wait_ready_ms', 'peak_memory_bytes', 'attempts'))
+            check('the scan answer carries "measured", every field a number (T-3)', numeric, f'({measured})')
+            if numeric:
+                print('MEASURED  plain file through the service: %s' % json.dumps(measured, sort_keys=True))
             # On Windows the system's own scanner may block or remove the test file. Then the
             # EICAR cases are NOT RUN (never a pass); on Linux they must run.
             eicar_usable = intact(eicar, eicar_sha256)

@@ -50,6 +50,17 @@ constexpr int kExitHeldByOtherAccount = 5;
 constexpr int kExitDataRefused = 7;
 constexpr int kExitNoProgramFolder = 8;
 
+// How the publisher cap's second check works on this system (reviewer's 2-A3, R-REV (d)).
+#ifdef _WIN32
+constexpr const char* kSignatureCheck =
+    "Windows: WinVerifyTrust in the worker's AppContainer on the handed-over handle, empty path, bound to the "
+    "scanned digest; online revocation not checked; Windows disallowed list (LocalMachine) consulted";
+#else
+constexpr const char* kSignatureCheck =
+    "OpenSSL PKCS#7 verification of the scanned bytes against the pinned roots, in the worker; online "
+    "revocation not checked";
+#endif
+
 // Longest path text accepted in a scan request (Windows' own limit for wide paths).
 constexpr std::size_t kMaxPathText = 32767;
 // A scan asked for while the engine is still starting waits at most this long for it.
@@ -163,6 +174,8 @@ json status_body(const ScanEngine& engine) {
         {"profile", ready ? engine.description.profile : std::string()},
         {"rules_sha256", ready ? engine.description.rules_sha256 : std::string()},
         {"reputation_sha256", std::string(mie::data::pinned_sha256("reputation.json"))},
+        {"trusted_publishers_sha256", std::string(mie::data::pinned_sha256("trusted_publishers.json"))},
+        {"signature_check", kSignatureCheck},
     };
 }
 
@@ -240,7 +253,15 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine) {
                     std::fprintf(stderr, "mie-service: %s: %s\n", mie::worker::printable(utf8_of(path)).c_str(),
                                  mie::worker::printable(outcome.detail).c_str());
                 }
-                response.body = json{{"ok", true}, {"result", json::parse(mie::to_json(outcome.result))}};
+                // "measured": what the parent measured for this file (reviewer's T-3; A-8 and the
+                // cap's 50-file run read it). Not part of the result format.
+                response.body = json{{"ok", true},
+                                     {"result", json::parse(mie::to_json(outcome.result))},
+                                     {"measured", json{{"total_ms", outcome.total_ms},
+                                                       {"worker_run_ms", outcome.worker_run_ms},
+                                                       {"wait_ready_ms", outcome.wait_ready_ms},
+                                                       {"peak_memory_bytes", outcome.peak_memory_bytes},
+                                                       {"attempts", outcome.attempts}}}};
                 scanned = true;
             }
         } else {
