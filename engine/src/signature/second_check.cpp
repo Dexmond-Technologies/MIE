@@ -55,6 +55,25 @@ SecondCheck conclude(const Result& walker) {
 
 }  // namespace
 
+namespace detail {
+
+SecondCheck windows_agreement(const Result& walker, const PrimaryView& scanned, const WindowsAnswer& answer) {
+    if (!answer.have_chain) return disagree("WinVerifyTrust gave no signer chain");
+    if (answer.publisher.empty() || !walker.has_publisher || answer.publisher != walker.publisher) {
+        return disagree("WinVerifyTrust's signer is not the walker's publisher");
+    }
+    if (answer.issuer_spki_sha256.empty() || answer.issuer_spki_sha256 != walker.issuer_spki_sha256) {
+        return disagree("WinVerifyTrust's issuing CA is not the walker's");
+    }
+    if (answer.verified_digest.empty() || scanned.signed_digest.empty() ||
+        answer.verified_digest != scanned.signed_digest) {
+        return disagree("the digest WinVerifyTrust verified is not the scanned file's");
+    }
+    return conclude(walker);
+}
+
+}  // namespace detail
+
 }  // namespace mie::signature
 
 #if defined(_WIN32)
@@ -67,6 +86,7 @@ SecondCheck conclude(const Result& walker) {
 #include <softpub.h>
 #include <wincrypt.h>
 #include <wintrust.h>
+#include <mssip.h>  // SIP_INDIRECT_DATA: the digest WinVerifyTrust verified
 
 namespace mie::signature {
 
@@ -122,14 +142,14 @@ SecondCheck second_check(std::span<const std::uint8_t> data, const Result& walke
     const LONG status = ::WinVerifyTrust(nullptr, &action, &trust);
     SecondCheck out = disagree("WinVerifyTrust did not accept the file");
     if (status == ERROR_SUCCESS) {
-        out = disagree("WinVerifyTrust gave no signer chain");
+        detail::WindowsAnswer answer;
         CRYPT_PROVIDER_DATA* provider = ::WTHelperProvDataFromStateData(trust.hWVTStateData);
         CRYPT_PROVIDER_SGNR* signer = provider != nullptr ? ::WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
         if (signer != nullptr && signer->csCertChain >= 2 && signer->pasCertChain != nullptr) {
+            answer.have_chain = true;
             PCCERT_CONTEXT leaf = signer->pasCertChain[0].pCert;
             PCCERT_CONTEXT issuer = signer->pasCertChain[1].pCert;
             // the leaf's name, as UTF-8
-            std::string publisher;
             for (const char* oid : {szOID_COMMON_NAME, szOID_ORGANIZATION_NAME}) {
                 wchar_t wide[512];
                 const DWORD count = ::CertGetNameStringW(leaf, CERT_NAME_ATTR_TYPE, 0,
@@ -138,12 +158,11 @@ SecondCheck second_check(std::span<const std::uint8_t> data, const Result& walke
                     char narrow[2048];
                     const int written = ::WideCharToMultiByte(CP_UTF8, 0, wide, static_cast<int>(count - 1), narrow,
                                                               static_cast<int>(sizeof narrow), nullptr, nullptr);
-                    if (written > 0) publisher.assign(narrow, static_cast<std::size_t>(written));
+                    if (written > 0) answer.publisher.assign(narrow, static_cast<std::size_t>(written));
                     break;
                 }
             }
             // the issuing CA's public key info, encoded, hashed as the walker hashes it
-            std::string issuer_key;
             DWORD encoded_size = 0;
             if (issuer != nullptr && issuer->pCertInfo != nullptr &&
                 ::CryptEncodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, &issuer->pCertInfo->SubjectPublicKeyInfo, 0,
@@ -153,17 +172,19 @@ SecondCheck second_check(std::span<const std::uint8_t> data, const Result& walke
                 if (::CryptEncodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, &issuer->pCertInfo->SubjectPublicKeyInfo,
                                           0, nullptr, encoded.data(), &encoded_size) != FALSE) {
                     encoded.resize(encoded_size);
-                    issuer_key = sha256_hex(encoded);
+                    answer.issuer_spki_sha256 = sha256_hex(encoded);
                 }
             }
-            if (publisher.empty() || !walker.has_publisher || publisher != walker.publisher) {
-                out = disagree("WinVerifyTrust's signer is not the walker's publisher");
-            } else if (issuer_key.empty() || issuer_key != walker.issuer_spki_sha256) {
-                out = disagree("WinVerifyTrust's issuing CA is not the walker's");
-            } else {
-                out = conclude(walker);
+        }
+        // The digest WinVerifyTrust checked the file against: the SpcIndirectDataContent digest of
+        // the signature it verified, from its subject interface package.
+        if (provider != nullptr && provider->pPDSip != nullptr && provider->pPDSip->psIndirectData != nullptr) {
+            const CRYPT_HASH_BLOB& digest = provider->pPDSip->psIndirectData->Digest;
+            if (digest.pbData != nullptr && digest.cbData > 0 && digest.cbData <= 64) {
+                answer.verified_digest.assign(digest.pbData, digest.pbData + digest.cbData);
             }
         }
+        out = detail::windows_agreement(walker, view, answer);
     }
     trust.dwStateAction = WTD_STATEACTION_CLOSE;
     ::WinVerifyTrust(nullptr, &action, &trust);

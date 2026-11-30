@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "mie/signature.hpp"  // Result, SecondCheck
+
 struct x509_st;  // OpenSSL's X509, declared here so that this header needs no OpenSSL header
 
 namespace mie::signature {
@@ -35,6 +37,21 @@ struct PrimaryView {
 
 // False when the file has no well-formed first entry.
 bool primary_view(std::span<const std::uint8_t> data, PrimaryView& out);
+
+// What WinVerifyTrust reported after it SUCCEEDED (second_check.cpp, Windows). Separate so that
+// the decision below can be tested on every system with made-up answers (reviewer's T-1).
+struct WindowsAnswer {
+    bool have_chain = false;                    // a signer with at least a leaf and an issuer
+    std::string publisher;                      // the leaf's first common name, else organization
+    std::string issuer_spki_sha256;             // the issuing CA's SubjectPublicKeyInfo, SHA-256 hex
+    std::vector<std::uint8_t> verified_digest;  // the SpcIndirectData digest WinVerifyTrust verified
+};
+
+// The second check's decision on Windows. Agree only if WinVerifyTrust's signer is the walker's
+// publisher, its issuing CA is the walker's (2-A2), AND the digest it verified is the digest
+// stated in the SCANNED bytes. That binds its answer to the bytes the walker judged: a file
+// changed after the worker read it cannot lend its signature to them.
+SecondCheck windows_agreement(const Result& walker, const PrimaryView& scanned, const WindowsAnswer& answer);
 
 // measure.cpp (SG-5): "type:bits/digest,...,type:bits" of a chain, first certificate first.
 std::string describe_chain(const std::vector<x509_st*>& chain);
