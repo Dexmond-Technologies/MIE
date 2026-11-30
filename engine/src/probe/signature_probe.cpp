@@ -20,6 +20,7 @@
 
 #include "mie/io.hpp"
 #include "mie/signature.hpp"
+#include "mie/signature_adapter.hpp"  // mode "options-default": the engine's own adapter (MIE-R1)
 #include "../signature/internal.hpp"  // detail::primary_view: the walker's own file-digest verdict (SG-7)
 
 #if defined(_WIN32)
@@ -92,7 +93,7 @@ std::string read_text(const std::string& path) {
 
 int main(int argc, char** argv) {
     if (argc != 5 && argc != 6) {
-        std::fputs("usage: mie-signature-probe ROOTS.pem PINNED_SHA256 POLICY.json DIR [parity|shipped|shipped-pause|strict-d13|strict-d17|strict-d19|strict-d20|strict-d21|strict-d22|strict-d23]\n", stderr);
+        std::fputs("usage: mie-signature-probe ROOTS.pem PINNED_SHA256 POLICY.json DIR [parity|shipped|shipped-pause|options-default|strict-d13|strict-d17|strict-d19|strict-d20|strict-d21|strict-d22|strict-d23]\n", stderr);
         return 2;
     }
     mie::signature::Options options;
@@ -107,14 +108,21 @@ int main(int argc, char** argv) {
     // behind the path during the wait, to see whether the answer follows the open handle.
     const bool pause = mode == "shipped-pause";
     const bool shipped = mode == "shipped" || pause;
-    options.verify_every_entry = shipped || mode == "strict-d13";
-    options.accept_unread_fields = !(shipped || mode == "strict-d17");
-    options.signer_by_second_lookup = !(shipped || mode == "strict-d19");
-    options.accept_long_lengths = !(shipped || mode == "strict-d20");
-    options.accept_md5 = !(shipped || mode == "strict-d21");
-    options.accept_malformed_page_hashes = !(shipped || mode == "strict-d22");
-    options.accept_leftovers = !(shipped || mode == "strict-d23");
-    options.require_second_check = shipped;
+    // "options-default" (MIE-R1): NO switch is set here; the Options object keeps the values it is
+    // built with. Each file then also goes through mie::AuthenticodeSignatureVerifier, the
+    // adapter the scan pipeline uses, and its answer is printed. The second check is called
+    // as the adapter calls it: without a file handle.
+    const bool defaults = mode == "options-default";
+    if (!defaults) {
+        options.verify_every_entry = shipped || mode == "strict-d13";
+        options.accept_unread_fields = !(shipped || mode == "strict-d17");
+        options.signer_by_second_lookup = !(shipped || mode == "strict-d19");
+        options.accept_long_lengths = !(shipped || mode == "strict-d20");
+        options.accept_md5 = !(shipped || mode == "strict-d21");
+        options.accept_malformed_page_hashes = !(shipped || mode == "strict-d22");
+        options.accept_leftovers = !(shipped || mode == "strict-d23");
+        options.require_second_check = shipped;
+    }
     mie::signature::load_roots_file(argv[1], options);
     const std::string pinned = argv[2];
     options.pinned_sha256 = pinned == "-" ? std::string() : pinned;
@@ -135,8 +143,9 @@ int main(int argc, char** argv) {
             {"D-22 accept_malformed_page_hashes", options.accept_malformed_page_hashes},
             {"D-23 accept_leftovers", options.accept_leftovers},
             {"require_second_check", options.require_second_check},
-            {"second_check_called_by_probe_when_walker_valid", options.require_second_check},
-            {"file_handle_passed_to_second_check", true},
+            {"second_check_called_by_probe_when_walker_valid", shipped || defaults},
+            {"file_handle_passed_to_second_check", !defaults},
+            {"adapter_used", defaults},
             {"roots_loaded", options.roots_loaded},
             {"pinned_sha256_given", !options.pinned_sha256.empty()},
             {"now_unix", options.now_unix},
@@ -201,8 +210,15 @@ int main(int argc, char** argv) {
         const mie::signature::Result result = mie::signature::verify(data, options);
         const bool valid = result.status == "valid";
         mie::signature::SecondCheck second;
-        const bool second_asked = (shipped && valid) || pause;
-        if (second_asked) second = mie::signature::second_check(data, result, options, handle);
+        const bool second_asked = ((shipped || defaults) && valid) || pause;
+        if (second_asked) second = mie::signature::second_check(data, result, options, defaults ? -1 : handle);
+        json adapter_status = nullptr;
+        json adapter_allowed = nullptr;
+        if (defaults) {
+            const mie::SignatureResult adapted = mie::AuthenticodeSignatureVerifier(options).verify(data);
+            adapter_status = adapted.status;
+            adapter_allowed = adapted.publisher_allowed;
+        }
 #if defined(_WIN32)
         if (pause && cap.opened) {
             identity_after = path_identity(path, cap);  // after the check: did the path still name this file?
@@ -236,6 +252,8 @@ int main(int argc, char** argv) {
             {"cap_handle_opened", cap_opened},
             {"cap_handle_bytes_equal", cap_bytes_equal},
             {"path_identity_after_check", identity_after},
+            {"adapter_status", adapter_status},
+            {"adapter_publisher_allowed", adapter_allowed},
         };
         // ASCII only, invalid UTF-8 replaced: the test splits the output on b'\n' alone.
         const std::string text = line.dump(-1, ' ', true, json::error_handler_t::replace);

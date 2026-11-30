@@ -70,10 +70,14 @@ struct Options {
     // Seconds since 1970 used as "now"; negative = the system clock.
     std::int64_t now_unix = -1;
 
-    // ---- stage 1 differences, OFF in the parity profile ---------------------------------
+    // Every default below is the SHIPPED profile (MIE-R1): an Options object left as it is
+    // never gives the cap more easily than the shipped setting. Only the parity tools turn a
+    // switch to the reference's behaviour, and they do it explicitly.
+
+    // ---- stage 1 differences, ON by default, OFF in the parity profile ------------------
     // D-13: the reference verifies only the FIRST certificate-table entry (the others are
     // parsed, not verified). ON: every entry must verify like the first, else "invalid".
-    bool verify_every_entry = false;
+    bool verify_every_entry = true;
 
     // ---- parity-only leniency, OFF by default (= the shipped profile) -------------------
     // D-17: the reference never looks at five fields of a signature (SignedData.version,
@@ -101,10 +105,10 @@ struct Options {
     // follow (SIGNATURE_INTEGRATION.md section 24 lists the places).
     bool accept_leftovers = false;
 
-    // ---- shipped profile only, OFF in the parity profile ---------------------------------
+    // ---- shipped profile, ON by default, OFF in the parity profile ----------------------
     // The walker alone never grants the cap: a second, independent check (second_check)
     // must agree. Applied by the caller (mie/signature_adapter.hpp), not by verify().
-    bool require_second_check = false;
+    bool require_second_check = true;
 };
 
 struct Result {

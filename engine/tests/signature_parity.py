@@ -902,6 +902,64 @@ def handle_test(inputs, tmp, roots_path, pinned, policy_path):
     return failures
 
 
+PROFILE_SWITCHES = ('D-13 verify_every_entry', 'D-17 accept_unread_fields', 'D-19 signer_by_second_lookup',
+                    'D-20 accept_long_lengths', 'D-21 accept_md5', 'D-22 accept_malformed_page_hashes',
+                    'D-23 accept_leftovers', 'require_second_check')
+
+
+def options_default_part(defaulted, settings_of, shipped, named, cap_of):
+    """MIE-R1 (B-4573): signature::Options left at its defaults is the shipped profile, and the
+    engine's adapter (mie::AuthenticodeSignatureVerifier) built from it never grants the cap when
+    the second check disagrees. The probe mode 'options-default' sets no switch; it runs every
+    named case through the adapter and also prints the walker's answer and the second check's,
+    the latter asked as the adapter asks it (no file handle)."""
+    hard = []
+    print('--- MIE-R1: Options left at their defaults, through the engine\'s adapter ---')
+    got, want = settings_of.get('options-default'), settings_of.get('shipped')
+    if got is None or want is None or got.get('adapter_used') is not True:
+        hard.append(f'MIE-R1: settings line missing (options-default {got!r}, shipped {want!r})')
+    else:
+        for key in PROFILE_SWITCHES:
+            same = got.get(key) == want.get(key)
+            print(f"{'PASS' if same else 'FAIL'}  MIE-R1 default {key} = {got.get(key)}; shipped {want.get(key)}")
+            if not same:
+                hard.append(f'MIE-R1: the default of {key} is {got.get(key)}, the shipped profile has {want.get(key)}')
+        if got.get('require_second_check') is not True:
+            hard.append(f"MIE-R1: require_second_check defaults to {got.get('require_second_check')}")
+    missing = sorted(n for n in named if n not in defaulted)
+    if missing:
+        hard.append(f'MIE-R1: no options-default answer for {missing}')
+    refused, kept = [], []
+    for name in sorted(n for n in named if n in defaulted):
+        line = defaulted[name]
+        walker_cap = cap_of(line)
+        agrees = line.get('second_check') is True
+        adapter_cap = line.get('adapter_status') == 'valid' and line.get('adapter_publisher_allowed') is True
+        if adapter_cap != (walker_cap and agrees):
+            hard.append(f'MIE-R1: {name}: adapter cap {adapter_cap}, walker cap {walker_cap}, second check '
+                        f"{line.get('second_check')} ({line.get('second_check_reason')!r})")
+        if walker_cap and not agrees:
+            refused.append(name)
+            print(f"PASS  MIE-R1 {name}: walker cap True, second check disagrees "
+                  f"({line.get('second_check_reason')!r}); adapter cap {adapter_cap}")
+        if adapter_cap:
+            kept.append(name)
+        # Without Windows, the handle the shipped run passes is not used: the end result must match.
+        if sys.platform != 'win32' and adapter_cap != cap_of(shipped.get(name), with_second_check=True):
+            hard.append(f'MIE-R1: {name}: adapter cap {adapter_cap}, shipped probe cap '
+                        f'{cap_of(shipped.get(name), with_second_check=True)}')
+    print(f'MIE-R1: {len(refused)} named cases with the walker\'s cap and a disagreeing second check, all refused '
+          f'by the adapter; {len(kept)} keep the cap')
+    if not refused:
+        if sys.platform == 'win32':
+            # no file handle reaches WinVerifyTrust from the adapter, so every walker cap must be refused here
+            hard.append('MIE-R1: no named case shows the adapter refusing a walker cap on Windows')
+        else:
+            print('NOT SHOWN  MIE-R1 on this platform: no named case has the walker\'s cap with a disagreeing '
+                  'second check (the Windows job shows it)')
+    return hard
+
+
 def main():
     from dexmond_mie import signature as ref
     cases, variants, roots_pem, policy, mutations = build_cases()
@@ -1023,14 +1081,19 @@ def main():
             with open(os.path.join(twins, name + '.bin'), 'wb') as f:
                 f.write(dict(inputs)[name])
 
+        settings_of = {}
+
         def probe_mode(mode):
             done = subprocess.run([PROBE, roots_path, pinned, policy_path, twins, mode], capture_output=True, timeout=900)
+            if done.returncode != 0:
+                hard.append(f'probe mode {mode}: exit code {done.returncode}')
             out = {}
             for raw in done.stdout.split(b'\n'):
                 if raw.strip():
                     line = json.loads(raw.decode('ascii'))
                     if line.get('record') == 'settings':
                         print(f'SETTINGS ({mode}):', json.dumps(line, sort_keys=True))
+                        settings_of[mode] = line
                     else:
                         out[line['file'][:-4]] = line
             return out
@@ -1167,6 +1230,7 @@ def main():
         c = shipped.get('valid_sha256') or {}
         print(f"NOTE  shipped setting, valid_sha256: status {c.get('status')} allowed {c.get('publisher_allowed')} "
               f"second check {c.get('second_check')} ({c.get('second_check_reason')!r})")
+        hard.extend(options_default_part(probe_mode('options-default'), settings_of, shipped, named, cap_of))
 
     print(f'seed {SEED}; named cases {len(cases)}; damaged variants {len(variants)}')
     print('reference statuses over all inputs:', json.dumps(counts, sort_keys=True))
