@@ -279,6 +279,12 @@ std::map<std::string, int> Scorer::family_scores() const {
     return totals;
 }
 
+int Scorer::score_without_heuristic_cap() const {
+    Scorer uncapped(*this);
+    uncapped.heuristic_cap_.reset();
+    return uncapped.score();
+}
+
 int Scorer::score() const {
     int hard = 0;
     int soft = 0;

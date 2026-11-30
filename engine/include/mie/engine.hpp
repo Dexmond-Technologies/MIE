@@ -44,15 +44,17 @@ struct SignatureResult {
 class SignatureVerifier {
 public:
     virtual ~SignatureVerifier() = default;
-    // `data` is the whole file, exactly the bytes that were scanned.
-    virtual SignatureResult verify(std::span<const std::uint8_t> data) const = 0;
+    // `data` is the whole file, exactly the bytes that were scanned. `native_handle`: the open
+    // file those bytes were read from (the worker's handed-over handle; Windows' second check
+    // runs WinVerifyTrust on it), or -1 when there is none (an archive member, a test tool).
+    virtual SignatureResult verify(std::span<const std::uint8_t> data, std::intptr_t native_handle) const = 0;
 };
 
 // The only verifier that exists: every file is "unavailable", so no file ever gets the
 // signature cap. Authenticode checking is not built yet.
 class UnavailableSignatureVerifier final : public SignatureVerifier {
 public:
-    SignatureResult verify(std::span<const std::uint8_t> data) const override;
+    SignatureResult verify(std::span<const std::uint8_t> data, std::intptr_t native_handle) const override;
 };
 
 struct EngineOptions {
@@ -98,8 +100,9 @@ public:
     struct Outcome;  // a result plus what a parent archive needs to know about it
 
 private:
+    // `native_handle`: the open file of a top-level scan (for the signature check), else -1.
     Outcome scan_core(std::span<const std::uint8_t> data, const Hashes& hashes, std::string display_name,
-                      int depth, archive::Budget& budget) const;
+                      int depth, archive::Budget& budget, std::intptr_t native_handle = -1) const;
     Outcome scan_oversize(std::span<const std::uint8_t> head, std::span<const std::uint8_t> tail,
                           std::uint64_t size, const Hashes& hashes, std::string display_name,
                           bool known_malicious, const std::string& malicious_label) const;

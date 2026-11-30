@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
         json adapter_status = nullptr;
         json adapter_allowed = nullptr;
         if (defaults) {
-            const mie::SignatureResult adapted = mie::AuthenticodeSignatureVerifier(options).verify(data);
+            const mie::SignatureResult adapted = mie::AuthenticodeSignatureVerifier(options).verify(data, -1);  // as S2 measured: no handle
             adapter_status = adapted.status;
             adapter_allowed = adapted.publisher_allowed;
         }

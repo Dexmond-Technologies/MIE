@@ -91,6 +91,9 @@ public:
     std::map<std::string, int> family_scores() const;
 
     int score() const;             // final score: caps, heuristic cap, floor, then the maximum
+    // The final score as it would be without cap_heuristics() (for the record of a capped result).
+    int score_without_heuristic_cap() const;
+    bool heuristics_capped() const { return heuristic_cap_.has_value(); }
     std::string verdict() const;   // the table's label for score()
     const std::vector<Finding>& findings() const { return findings_; }
 

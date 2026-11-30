@@ -173,7 +173,8 @@ std::string section_name(const pe::Analysis& analysis, std::size_t index) {
 
 }  // namespace
 
-SignatureResult UnavailableSignatureVerifier::verify(std::span<const std::uint8_t> /*data*/) const {
+SignatureResult UnavailableSignatureVerifier::verify(std::span<const std::uint8_t> /*data*/,
+                                                    std::intptr_t /*native_handle*/) const {
     return SignatureResult{};
 }
 
@@ -410,7 +411,7 @@ ScanResult Engine::scan_open(io::File& opened, std::string name) const {
     }
     data.resize(static_cast<std::size_t>(done));
     archive::Budget budget = new_budget();
-    return scan_core(data, hashes_of(data), name, 0, budget).result;
+    return scan_core(data, hashes_of(data), name, 0, budget, file->native_handle()).result;
 }
 
 // core._scan_oversize: a bounded partial scan. Rules and string indicators on the first and
@@ -508,7 +509,7 @@ Engine::Outcome Engine::scan_oversize(std::span<const std::uint8_t> head, std::s
 
 // Engine.scan_file for a file of at most MAX_SCAN_BYTES, and for an archive member.
 Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hashes& hashes, std::string display_name,
-                                  int depth, archive::Budget& budget) const {
+                                  int depth, archive::Budget& budget, std::intptr_t native_handle) const {
     Outcome outcome;
     outcome.result = base_result(hashes, data.size(), display_name);
     ScanResult& result = outcome.result;
@@ -542,6 +543,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     }
 
     Scorer scorer(table_);
+    std::string capped_by;  // the publisher whose signature capped the heuristics, if any
 
     // The analysis buffer (core.py:137): entropy, compressed-format detection and string
     // indicators see only the first MAX_ANALYSIS_BYTES bytes; the rules and the executable
@@ -672,12 +674,13 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
         // The reference also skips the check when the file is bigger than the buffer. ---
         SignatureResult signature;
         if (whole_file_in_buffer && verifier_ != nullptr) {
-            signature = verifier_->verify(data);
+            signature = verifier_->verify(data, native_handle);
         }
         if (signature.status == "valid" && signature.publisher_allowed &&
             std::find(options_.trusted_publishers.begin(), options_.trusted_publishers.end(), signature.publisher) !=
                 options_.trusted_publishers.end()) {
             scorer.cap_heuristics();
+            capped_by = signature.publisher;
         }
     }
 
@@ -795,6 +798,19 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     if (known_malicious) {
         scorer.add_finding("reputation_malicious", "Known malicious file (reputation: " + malicious_label + ")");
         scorer.set_floor(static_cast<int>(limit_int("MALICIOUS_FLOOR")));
+    }
+
+    // The cap shows in the raw output (reviewer's 2-A1): who, and the score without and with it.
+    // Weight 0 in its own family: it changes no score. A stage-1 output difference (the reference
+    // writes this into its details, not into its findings).
+    if (scorer.heuristics_capped()) {
+        const int uncapped = scorer.score_without_heuristic_cap();
+        const int capped = scorer.score();
+        scorer.add_finding("signature_cap",
+                           "Valid signature of the trusted publisher " + capped_by + ": heuristic findings capped at " +
+                               std::to_string(table_.signed_cap) + "; score " + std::to_string(uncapped) +
+                               " without the cap, " + std::to_string(capped) + " with it",
+                           0, "signature_cap");
     }
 
     result.findings = scorer.findings();
