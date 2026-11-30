@@ -800,6 +800,12 @@ def fixed_cases():
     # on both sides, and the HardCeiling reason in the engine's view only.
     lzma_like = b']' + struct.pack('<I', 2048 * MIB) + b'\xff' * 8
     yield 'tar_plain_named_like_lzma_alone', member(lzma_like, TEXT) + member('a.txt') + END, 'ceiling plain check'
+    # A two-stream .xz tar whose SECOND stream declares a 384 MiB dictionary (B-4526): the limit is
+    # no longer swallowed as the stream's end. The engine must give the first stream's members as
+    # the reference does, then stop at the ceiling: not complete, with a HardCeiling reason.
+    first_stream = lzma.compress(member('a.txt'), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32)
+    yield ('tar_xz_second_stream_over_limit', first_stream + xz_with_dictionary_code(member('b.txt') + END, 33),
+           'ceiling later check')
 
 
 def lzma_alone_with_dictionary(data, dictionary):
@@ -834,13 +840,16 @@ def xz_with_dictionary_code(data, code):
     return bytes(out)
 
 
-def ceiling_explains(want, have, plain=False):
+def ceiling_explains(want, have, mode='stopped'):
     """A sentence when a ceiling check passes (B-4519, B-4525), else None.
     A reference that failed (MemoryError) never passes. Equal views pass. Otherwise, when `plain`
     is false, the C++ view must be exactly an archive that was not read because of the hard
     ceiling: not complete, no members, every reason (HardCeiling). When `plain` is true (a plain
     tar opened after the xz/lzma attempt stopped), it must equal the reference in is_archive and
-    members, and its reasons must be the reference's plus HardCeiling ones, not complete."""
+    members, and its reasons must be the reference's plus HardCeiling ones, not complete. When
+    `mode` is 'later' (a later stream over the limit), the engine's members must be the first of the
+    reference's (at least one, fewer than all), not complete, with a HardCeiling reason."""
+    plain = mode == 'plain'
     if not have:
         return None
     want_reasons = [bytes.fromhex(r).decode('utf-8', 'replace') for r in want.get('reasons_hex', [])]
@@ -848,6 +857,12 @@ def ceiling_explains(want, have, plain=False):
         return None
     reasons = [bytes.fromhex(r).decode('utf-8', 'replace') for r in have.get('reasons_hex', [])]
     ceiling = [r for r in reasons if '(HardCeiling)' in r]
+    if mode == 'later':
+        mine, theirs = have.get('members') or [], want.get('members') or []
+        if (ceiling and have.get('complete') is False and have.get('is_archive') is True and mine
+                and mine == theirs[:len(mine)] and len(mine) < len(theirs)):
+            return f"the first {len(mine)} of the reference's {len(theirs)} members, then " + '; '.join(ceiling)
+        return None
     if not plain and all(want.get(f) == have.get(f) for f in FIELDS if f in want):
         return 'both sides the same'
     if plain:
@@ -1034,12 +1049,13 @@ def main():
                 have = want if REFERENCE_ONLY else got.get(name)
                 tally['inputs'] += 1
                 tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check', 'KD-4 check', 'ceiling check',
-                                                          'ceiling plain check') else 1
+                                                          'ceiling plain check', 'ceiling later check') else 1
                 tally['archive for the reference'] += 1 if want['is_archive'] else 0
                 tally['archive for C++'] += 1 if have and have.get('is_archive') else 0
                 if have is None:
                     tally['no line from the probe'] += 1
-                kd1_check = (note in ('KD-1 check', 'KD-4 check', 'ceiling check', 'ceiling plain check') and 'members' in want
+                kd1_check = (note in ('KD-1 check', 'KD-4 check', 'ceiling check', 'ceiling plain check', 'ceiling later check')
+                             and 'members' in want
                              and not REFERENCE_ONLY)
                 different = have is None
                 for field in FIELDS:
@@ -1059,7 +1075,7 @@ def main():
                     elif kd == 'ceiling':
                         # B-4519: both views are printed, whatever the outcome
                         print(f'CEILING CASE {name}\n      reference: {show(want)}\n      C++:       {show(have)}')
-                        explained = ceiling_explains(want, have, plain=note == 'ceiling plain check')
+                        explained = ceiling_explains(want, have, {'ceiling plain check': 'plain', 'ceiling later check': 'later'}.get(note, 'stopped'))
                     else:
                         explained = kd4_explains(name.split('_', 1)[1][:-4], want, have)  # '<number>_<label>.bin'
                     tally[f'{kd} checks'] += 1
