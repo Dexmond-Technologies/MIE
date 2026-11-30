@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Says, for one night, whether every fuzz target and every nightly parity test has a PASS record: the line the coordinator
-# posts on the board. A night with no record at all is MISSED, which counts as not met.
+# Says, for one night, whether every fuzz target and every nightly parity test has a PASS record: the line the operator
+# posts. A night with no record at all is MISSED, which counts as not met.
 #
 # Usage: check_night.sh [YYYY-MM-DD]     (default: today's date in UTC)
 # Exit code: 0 every target PASS, 1 any FAILED, 3 any MISSED.
 set -u
-WORK="${MIE_FUZZ_WORK:-/mnt/node4-work/mie-fuzz}"
+WORK="${MIE_FUZZ_WORK:-$HOME/mie-fuzz-work}"
 TARGETS="${MIE_FUZZ_TARGETS:-fuzz_frame fuzz_pe fuzz_zip fuzz_tar fuzz_signature} ${MIE_PARITY_TESTS-pe_parity pe_analysis_parity archive_parity}"
 NIGHT="${1:-$(date -u +%Y-%m-%d)}"
 python3 - "$WORK/records.jsonl" "$NIGHT" $TARGETS <<'PY'

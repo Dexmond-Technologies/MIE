@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nightly fuzzing of the MIE engine's fuzz targets on a cluster node (node4), one hour per target.
+# Nightly fuzzing of the MIE engine's fuzz targets on a cluster node (the nightly host), one hour per target.
 #
 # Meets the reviewer's line "one hour per target" as amended on 2026-11-23 (board B-3551):
 #   - starts by itself (systemd timer, see README.md in this folder);
@@ -29,9 +29,9 @@
 # Usage: run_nightly.sh            (configuration by environment, defaults below)
 set -u
 
-# The build must not take anything from an outside build environment (COMMANDER_SEAT, board
-# B-3875: a shared compiler cache, a shared vcpkg cache and another linker were installed on the
-# machines without review). Everything that could bring them in is cleared here, and what is
+# The build must not take anything from an outside build environment (B-3875: a shared compiler
+# cache, a shared vcpkg cache and another linker were once installed on the machines without
+# review). Everything that could bring them in is cleared here, and what is
 # left is written into the build log.
 unset VCPKG_BINARY_SOURCES VCPKG_DEFAULT_BINARY_CACHE VCPKG_ROOT VCPKG_FEATURE_FLAGS \
       CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER CMAKE_LINKER_TYPE CMAKE_GENERATOR \
@@ -42,7 +42,7 @@ while IFS= read -r name; do unset "$name"; done < <(env | sed -n 's/^\(CCACHE_[A
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -i ccache | paste -sd: -)"
 export PATH
 
-WORK="${MIE_FUZZ_WORK:-/mnt/node4-work/mie-fuzz}"
+WORK="${MIE_FUZZ_WORK:-$HOME/mie-fuzz-work}"  # the unit sets the host's work folder
 REPO_URL="${MIE_FUZZ_REPO:-https://github.com/Dexmond-Technologies/MIE.git}"
 BRANCH="${MIE_FUZZ_BRANCH:-cpp/stage1}"
 FUZZ_SECONDS="${MIE_FUZZ_SECONDS:-3600}"
@@ -57,7 +57,7 @@ PARITY_TESTS="${MIE_PARITY_TESTS-pe_parity pe_analysis_parity archive_parity}"
 PARITY_TOTAL="${MIE_PE_TOTAL_VARIANTS:-200000}"
 PARITY_SEED="${MIE_PE_SEED:-$(date -u +%Y%m%d)}"     # a new seed every night, written in the log
 # Wall-clock deadline of part 2, HH:MM in UTC: the next such time after the start of the run.
-# Empty: no deadline. (COMMANDER_SEAT's choice for node4: start 21:30 UTC, deadline 02:45 UTC.)
+# Empty: no deadline. (The nightly host's unit sets it: start 21:30 UTC, deadline 02:30 UTC.)
 PARITY_DEADLINE_UTC="${MIE_PARITY_DEADLINE_UTC-02:45}"
 START_UNIX="$(date -u +%s)"
 PARITY_DEADLINE_UNIX=0
@@ -84,23 +84,25 @@ if ! flock -n 9; then
     exit 2
 fi
 
-record() {  # record <target> <result> <runs> <log file or ''> <detail> [kind: fuzz (default) or parity]
-    local target="$1" result="$2" runs="$3" log="$4" detail="$5" kind="${6:-fuzz}" log_hash=""
+record() {  # record <target> <result> <runs> <log file or ''> <detail> [kind: fuzz (default) or parity] [seconds run]
+    local target="$1" result="$2" runs="$3" log="$4" detail="$5" kind="${6:-fuzz}" seconds_run="${7:-}" log_hash=""
     if [ -n "$log" ] && [ -f "$log" ]; then
         log_hash="$(sha256sum "$log" | cut -d' ' -f1)"
     fi
     python3 - "$RECORDS" "$NIGHT" "$STAMP" "${COMMIT:-unknown}" "$target" "$result" "$runs" \
-        "$FUZZ_SECONDS" "$log" "$log_hash" "$detail" "$(hostname)" "$kind" "$PARITY_SEED" <<'PY'
+        "$FUZZ_SECONDS" "$log" "$log_hash" "$detail" "$(hostname)" "$kind" "$PARITY_SEED" "$seconds_run" <<'PY'
 import json, sys
 (path, night, stamp, commit, target, result, runs, seconds, log, log_hash, detail, host, kind,
- seed) = sys.argv[1:15]
+ seed, seconds_run) = sys.argv[1:16]
 line = {"night": night, "started_utc": stamp, "commit": commit, "target": target, "result": result,
         "runs": int(runs) if runs.isdigit() else None, "log": log, "log_sha256": log_hash,
         "detail": detail, "host": host, "kind": kind}
 if kind == "parity":    # runs = damaged variants compared with the Python reference
     line.update({"seconds_asked": None, "sanitizers": "none (release build)", "seed": seed})
 else:                   # runs = inputs the fuzzer executed
-    line.update({"seconds_asked": int(seconds), "sanitizers": "address,undefined"})
+    # seconds_run: the wall-clock seconds of the target's process, measured by this script
+    line.update({"seconds_asked": int(seconds), "sanitizers": "address,undefined",
+                 "seconds_run": int(seconds_run) if seconds_run.isdigit() else None})
 with open(path, "a", encoding="utf-8") as f:
     f.write(json.dumps(line, sort_keys=True) + "\n")
 print(json.dumps(line, sort_keys=True))
@@ -128,6 +130,7 @@ SRC="$WORK/src"
     git -C "$SRC" checkout --quiet --detach FETCH_HEAD || exit 1
 ) >"$RUN_DIR/build.log" 2>&1 || fail_all "cannot fetch the source"
 COMMIT="$(git -C "$SRC" rev-parse HEAD)"
+echo "commit: $COMMIT" >>"$RUN_DIR/build.log"  # the commit this night builds, in its own log
 
 # ---- vcpkg at the commit the CI workflow pins ----------------------------------------------
 VCPKG_COMMIT="$(sed -n 's/^ *VCPKG_COMMIT: *\([0-9a-f]\{40\}\).*/\1/p' "$SRC/.github/workflows/engine.yml" | head -1)"
@@ -172,12 +175,15 @@ for target in $TARGETS; do
     fi
     mkdir -p "$WORK/corpus/$target" "$RUN_DIR/$target-artifacts"
     (
+        started="$(date -u +%s)"
         cd "$RUN_DIR" &&
         nice -n 10 "$BUILD/$target" -max_total_time="$FUZZ_SECONDS" -timeout=10 \
             -rss_limit_mb="$RSS_LIMIT_MB" -print_final_stats=1 \
             -artifact_prefix="$RUN_DIR/$target-artifacts/" "$WORK/corpus/$target" \
             >"$RUN_DIR/$target.log" 2>&1
-        echo $? >"$RUN_DIR/$target.exit"
+        code=$?
+        echo $(( $(date -u +%s) - started )) >"$RUN_DIR/$target.seconds"
+        echo "$code" >"$RUN_DIR/$target.exit"
     ) &
     pids="$pids $!"
 done
@@ -191,15 +197,16 @@ for target in $TARGETS; do
     log="$RUN_DIR/$target.log"
     runs="$(sed -n 's/^stat::number_of_executed_units: *\([0-9]*\).*/\1/p' "$log" | tail -1)"
     found="$(find "$RUN_DIR/$target-artifacts" -type f | wc -l)"
+    seconds_run="$(cat "$RUN_DIR/$target.seconds" 2>/dev/null || true)"
     if [ "$code" = "0" ] && [ "$found" = "0" ] && [ -n "$runs" ]; then
-        record "$target" "PASS" "$runs" "$log" "no crash, no sanitizer report, no input over the time limit"
+        record "$target" "PASS" "$runs" "$log" "no crash, no sanitizer report, no input over the time limit" fuzz "$seconds_run"
     else
         overall=1
         if [ "$found" != "0" ]; then
             mkdir -p "$WORK/crashes/$STAMP-$target"
             cp -a "$RUN_DIR/$target-artifacts/." "$WORK/crashes/$STAMP-$target/"
         fi
-        record "$target" "FAILED" "${runs:-}" "$log" "exit code $code, $found crash or timeout inputs saved under $WORK/crashes/$STAMP-$target"
+        record "$target" "FAILED" "${runs:-}" "$log" "exit code $code, $found crash or timeout inputs saved under $WORK/crashes/$STAMP-$target" fuzz "$seconds_run"
     fi
 done
 
@@ -292,7 +299,7 @@ if [ -n "$PARITY_TESTS" ]; then
             # The count of damaged variants actually compared (every test prints this line).
             variants="$(sed -n "s/^$test: compared \([0-9][0-9]*\) damaged variants.*/\1/p" "$log" | tail -1)"
             last="$(grep -E "^$test: [0-9]+ differences" "$log" | tail -1)"
-            # archive_parity: the known KD-1 differences that do not fail (r-01, 2026-11-29), always in the record
+            # archive_parity: the known KD-1 differences that do not fail (the reviewer, 2026-11-29), always in the record
             known="$(grep -E "^$test: [0-9]+ known KD-1 differences" "$log" | tail -1)"
             [ -n "$known" ] && last="$last; $known"
             if [ "$code" = "0" ] && [ -n "$variants" ] && [ "$variants" -ge "$PARITY_TOTAL" ]; then
