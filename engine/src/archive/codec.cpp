@@ -264,7 +264,10 @@ private:
             case LZMA_MEM_ERROR:
                 throw PyError{"MemoryError", ""};
             case LZMA_MEMLIMIT_ERROR:
-                throw PyError{"LZMAError", "Memory usage limit exceeded"};
+                // Only our own limit can give this: the reference's LZMAFile has none. So it is the
+                // hard ceiling (KD-1), never an LZMAError (reviewer B-4519): a .xz/.lzma tar stopped
+                // here is "not fully scanned", not "not a tar".
+                throw PyError{"HardCeiling", "LZMA dictionary over the memory limit"};
             case LZMA_FORMAT_ERROR:
                 throw PyError{"LZMAError", "Input format not supported by decoder"};
             case LZMA_OPTIONS_ERROR:

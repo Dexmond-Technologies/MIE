@@ -770,6 +770,74 @@ def fixed_cases():
         body = sparse_10 + tar_header('x', 512 + len(TEXT)) + blocks(text) + blocks(TEXT)
         yield f'tar_int_text_sparse_1_0_{label}', body + END, 'fixed'
         yield f'tar_int_type_sparse_1_0_{label}', member('first.txt') + body + END, 'fixed'
+    # Night of 2026-11-29, seed 20261129, input 125173 (reviewer B-4522): a GNU sparse 0.0 value that
+    # int() refuses raises AFTER the reader has read the next header, so open() finds no first member
+    # without an error, and the reference's own tf.next() reads on. Compared with the reference.
+    def sparse_00(offset='100', numbytes='200'):
+        return pax([('GNU.sparse.size', '400'), ('GNU.sparse.numblocks', '1'), ('GNU.sparse.offset', offset),
+                     ('GNU.sparse.numbytes', numbytes)])
+    yield 'tar_sparse_0_0_bad_offset_first', sparse_00(offset='/00') + member('sparse00.bin') + member('after.txt') + END, 'fixed'
+    yield 'tar_sparse_0_0_bad_offset_second', (member('first.txt') + sparse_00(offset='/00') + member('sparse00.bin') +
+                                               member('after.txt') + END), 'fixed'
+    yield 'tar_sparse_0_0_bad_numbytes_first', sparse_00(numbytes='2x0') + member('sparse00.bin') + member('after.txt') + END, 'fixed'
+    yield 'tar_leading_zero_block_then_member', b'\x00' * 512 + member('a.txt') + END, 'fixed'
+    # Input 177714 (B-4519): a .lzma/.xz tar whose dictionary is over our 256 MiB limit must be "not
+    # fully scanned" with the HardCeiling reason, never "not an archive". Ceiling checks: both views
+    # are printed; equal views pass (e.g. both refuse a header), else the C++ view must be exactly
+    # "archive, not complete, no members, a (HardCeiling) reason" (ceiling_explains).
+    inner = member('a.txt') + END
+    for label, dictionary in (('256_mib', LZMA_LIMIT), ('256_mib_plus_1', LZMA_LIMIT + 1),
+                              ('384_mib', LZMA_LIMIT + LZMA_LIMIT // 2), ('2_gib', 2048 * MIB),
+                              ('uint32_max', 0xFFFFFFFF)):
+        yield f'tar_lzma_alone_dictionary_{label}', lzma_alone_with_dictionary(inner, dictionary), 'ceiling check'
+    for label, code in (('256_mib', 32), ('384_mib', 33), ('uint32_max', 40)):
+        yield f'tar_xz_dictionary_{label}', xz_with_dictionary_code(inner, code), 'ceiling check'
+
+
+def lzma_alone_with_dictionary(data, dictionary):
+    """data as a .lzma (LZMA_Alone) stream whose header declares `dictionary` (bytes 1-4); the
+    stream itself was made with a small dictionary, which a larger declared one still decodes."""
+    out = bytearray(lzma.compress(data, format=lzma.FORMAT_ALONE))
+    struct.pack_into('<I', out, 1, dictionary)
+    return bytes(out)
+
+
+def xz_with_dictionary_code(data, code):
+    """data as a .xz stream whose first block's LZMA2 filter declares dictionary code `code`
+    (40 = UINT32_MAX, else (2 | code & 1) << (code // 2 + 11)); the block header's CRC32 is redone."""
+    out = bytearray(lzma.compress(data, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32))
+    start = 12                                   # after the stream header
+    size = (out[start] + 1) * 4
+    at = start + 2
+    flags = out[start + 1]
+
+    def skip_varint(position):
+        while out[position] & 0x80:
+            position += 1
+        return position + 1
+    if flags & 0x40:
+        at = skip_varint(at)                     # compressed size
+    if flags & 0x80:
+        at = skip_varint(at)                     # uncompressed size
+    if out[at] != 0x21 or out[at + 1] != 0x01:   # filter id LZMA2, one property byte
+        raise ValueError('unexpected xz block header')
+    out[at + 2] = code
+    struct.pack_into('<I', out, start + size - 4, zlib.crc32(bytes(out[start:start + size - 4])))
+    return bytes(out)
+
+
+def ceiling_explains(want, have):
+    """A sentence when a ceiling check passes (B-4519), else None: equal views, or the C++ view is
+    exactly an archive that was not read because of the hard ceiling."""
+    if not have:
+        return None
+    if all(want.get(f) == have.get(f) for f in FIELDS if f in want):
+        return 'both sides the same'
+    reasons = [bytes.fromhex(r).decode('utf-8', 'replace') for r in have.get('reasons_hex', [])]
+    if (have.get('is_archive') is True and have.get('complete') is False and not have.get('members')
+            and reasons and all('(HardCeiling)' in r for r in reasons)):
+        return 'the C++ engine stopped at the hard ceiling: an archive, not complete, ' + '; '.join(reasons)
+    return None
 
 
 # ---- the two sides ------------------------------------------------------------------------------
@@ -876,7 +944,8 @@ def main():
     counts = {field: [0, 0] for field in FIELDS}
     tally = {'inputs': 0, 'archive for the reference': 0, 'archive for C++': 0, 'inputs with a difference': 0,
              'no line from the probe': 0, 'unreadable lines': 0, 'probe failures': 0, 'damaged variants': 0,
-             'known KD-1, not failing (listed)': 0, 'KD-1 checks': 0, 'KD-4 checks': 0, 'inputs kept': 0}
+             'known KD-1, not failing (listed)': 0, 'KD-1 checks': 0, 'KD-4 checks': 0, 'ceiling checks': 0,
+             'inputs kept': 0}
     stopped = False
     shown = 0
     keeper = parity_keep.Keeper('archive_parity', KEEP_DIR, SEED)
@@ -942,12 +1011,12 @@ def main():
                     out_file.write(json.dumps({'file': name, 'input_sha256': digest, 'view': want}) + '\n')
                 have = want if REFERENCE_ONLY else got.get(name)
                 tally['inputs'] += 1
-                tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check', 'KD-4 check') else 1
+                tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check', 'KD-4 check', 'ceiling check') else 1
                 tally['archive for the reference'] += 1 if want['is_archive'] else 0
                 tally['archive for C++'] += 1 if have and have.get('is_archive') else 0
                 if have is None:
                     tally['no line from the probe'] += 1
-                kd1_check = note in ('KD-1 check', 'KD-4 check') and 'members' in want and not REFERENCE_ONLY
+                kd1_check = note in ('KD-1 check', 'KD-4 check', 'ceiling check') and 'members' in want and not REFERENCE_ONLY
                 different = have is None
                 for field in FIELDS:
                     if field not in want or kd1_check:
@@ -963,6 +1032,10 @@ def main():
                     if kd == 'KD-1':
                         with open(path, 'rb') as f:
                             explained = kd1_explains(f.read(), want, have)
+                    elif kd == 'ceiling':
+                        # B-4519: both views are printed, whatever the outcome
+                        print(f'CEILING CASE {name}\n      reference: {show(want)}\n      C++:       {show(have)}')
+                        explained = ceiling_explains(want, have)
                     else:
                         explained = kd4_explains(name.split('_', 1)[1][:-4], want, have)  # '<number>_<label>.bin'
                     tally[f'{kd} checks'] += 1

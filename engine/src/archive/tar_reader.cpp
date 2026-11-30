@@ -322,10 +322,13 @@ std::optional<Info> Tar::next() {
         file_.seek(offset_ - Num(1));
         if (file_.read(1).empty()) throw PyError{"ReadError", "unexpected end of data"};
     }
+    // Where this header begins: a pax header's error can surface after the reader has already read
+    // the next header (offset_ moved on), but the reason names the header that was bad (B-4522).
+    const Num header_start = offset_;
     try {
         return from_tar(true, 0);
     } catch (const HeaderError& error) {
-        const bool at_start = offset_ == Num(0);
+        const bool at_start = offset_ == Num(0);  // TarFile.next tests self.offset as it is NOW
         switch (error.kind) {
             case HeaderError::Kind::EndOfFile:
                 zero_block_first_ = at_start;
@@ -336,7 +339,7 @@ std::optional<Info> Tar::next() {
             case HeaderError::Kind::Invalid:
             case HeaderError::Kind::Truncated:
                 if (at_start) throw PyError{"ReadError", "invalid or truncated header"};
-                bad_header_ = offset_;  // the archive ends here without an error (quirk Q-12)
+                bad_header_ = header_start;  // no member and no error here (quirk Q-12)
                 break;
             case HeaderError::Kind::Subsequent:
                 throw PyError{"ReadError", "subsequent header"};
@@ -619,7 +622,13 @@ struct Opened {
     std::unique_ptr<PyFile> file;
     std::unique_ptr<Tar> tar;
     std::optional<Info> first;  // TarFile.firstmember
+    // Set when the xz/lzma stream stopped at our LZMA memory limit before its first header: a
+    // compressed stream the reference would have decoded (KD-1). It counts as a tar that was not
+    // read, never as "not a tar" (reviewer B-4519).
+    std::optional<std::string> ceiling;
 };
+
+constexpr const char* kLzmaCeiling = "LZMA dictionary over the memory limit";  // codec.cpp's text
 
 // TarFile.open(path) (1843-1900): gzip, bzip2, xz, then the file as it is. gzopen turns an
 // OSError into ReadError, bz2open an OSError or EOFError, xzopen an LZMAError or EOFError
@@ -632,6 +641,10 @@ std::optional<Opened> open_tar(Bytes file, const Options& options, Meter meter) 
         try {
             opened.first = opened.tar->next();
         } catch (const PyError& error) {
+            if (codec == Codec::Xz && error.type == "HardCeiling" && error.message == kLzmaCeiling) {
+                opened.ceiling = error.message;  // the reference has no limit here (B-4519)
+                return opened;
+            }
             const bool ended = error.type == "EOFError";
             if (error.type == "ReadError" || (codec == Codec::Gzip && is_os_error(error)) ||
                 (codec == Codec::Bzip2 && (is_os_error(error) || ended)) ||
@@ -663,6 +676,10 @@ void extract_tar(Bytes file, Sink& sink) {
     const Options& options = sink.options;
     std::optional<Opened> opened = open_tar(file, options, sink.meter);
     if (!opened) throw PyError{"ReadError", "file could not be opened successfully"};
+    if (opened->ceiling) {  // KD-1 on the compressed-tar path: not read, so not complete (B-4519)
+        sink.reasons.push_back("compressed tar stream not read: " + *opened->ceiling + " (HardCeiling)");
+        return;
+    }
     Tar& tar = *opened->tar;
     PyFile& stream = *opened->file;
     std::int64_t overhead = 0;
@@ -670,7 +687,10 @@ void extract_tar(Bytes file, Sink& sink) {
     for (bool first = true;; first = false) {
         std::optional<Info> member;
         try {
-            member = first ? std::move(opened->first) : tar.next();
+            // TarFile.next (2771-2782): firstmember is returned only when it holds a member; when
+            // open() found none (a bad header after the reader had moved on, or the end), this
+            // first call reads on from TarFile.offset like every later one (B-4522, input 125173).
+            member = first && opened->first ? std::move(opened->first) : tar.next();
         } catch (const PyError& error) {
             sink.reasons.push_back("tar header unreadable (" + error.type + ")");
             stopped = true;

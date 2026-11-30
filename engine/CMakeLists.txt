@@ -241,6 +241,7 @@ if(MIE_BUILD_TESTS)
   enable_testing()
   find_package(Catch2 3 CONFIG REQUIRED)
   add_executable(mie_tests
+    tests/test_archive.cpp
     tests/test_entropy.cpp
     tests/test_frame.cpp
     tests/test_hash.cpp
@@ -248,7 +249,7 @@ if(MIE_BUILD_TESTS)
     tests/test_scoring.cpp
     tests/test_transport.cpp
   )
-  target_link_libraries(mie_tests PRIVATE mie_core mie_channel Catch2::Catch2WithMain Threads::Threads)
+  target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive Catch2::Catch2WithMain Threads::Threads)
   target_compile_definitions(mie_tests PRIVATE "MIE_SCORING_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.reference.json\"")
   add_test(NAME unit COMMAND mie_tests)
 
