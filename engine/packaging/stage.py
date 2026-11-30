@@ -579,7 +579,6 @@ def main() -> int:
     if os.name != "nt":
         cmake_cmd.extend(
             [
-                f"-DCMAKE_PROJECT_INCLUDE={PACKAGING_DIR / 'gcc_compat.cmake'}",
                 "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,relro,-z,now",
             ]
         )

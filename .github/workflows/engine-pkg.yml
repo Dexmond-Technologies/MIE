@@ -166,8 +166,12 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends \
-                build-essential cmake ninja-build pkg-config curl zip unzip tar git \
+                build-essential g++-14 cmake ninja-build pkg-config curl zip unzip tar git \
                 ca-certificates python3 dpkg-dev binutils perl
+              # GCC 14, the compiler of the nightly and of engine.yml's build-gcc14 job, with -Werror
+              # kept: no warning is silenced (reviewer r-01, MV-1)
+              export CC=gcc-14 CXX=g++-14
+              g++-14 --version | head -1
               git config --global --add safe.directory "*"
               ./.vcpkg/bootstrap-vcpkg.sh -disableMetrics
               python3 engine/packaging/stage.py
