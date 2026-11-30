@@ -116,6 +116,9 @@ macro(mie_pin_data name source_relative)
 endmacro()
 mie_pin_data("scoring.json" "engine/data/scoring.reference.json")
 mie_pin_data("reputation.json" "data/reputation.json")
+# The publisher cap's trust data (owner B-4721: the reference's list UNCHANGED; r-01's order step 1a).
+mie_pin_data("trusted_publishers.json" "config/trusted_publishers.json")
+mie_pin_data("trust/authenticode_roots.pem" "trust/authenticode_roots.pem")
 file(GLOB MIE_RULE_FILES RELATIVE "${MIE_REPO_ROOT_SLASHES}/rules" CONFIGURE_DEPENDS
      "${MIE_REPO_ROOT_SLASHES}/rules/*.yar" "${MIE_REPO_ROOT_SLASHES}/rules/*.yara")
 list(SORT MIE_RULE_FILES)

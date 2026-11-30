@@ -29,6 +29,8 @@ std::map<std::string, std::string> repository_data() {
     std::map<std::string, std::string> files;
     files["scoring.json"] = read_file(kRepo / "engine" / "data" / "scoring.reference.json");
     files["reputation.json"] = read_file(kRepo / "data" / "reputation.json");
+    files["trusted_publishers.json"] = read_file(kRepo / "config" / "trusted_publishers.json");
+    files["trust/authenticode_roots.pem"] = read_file(kRepo / "trust" / "authenticode_roots.pem");
     for (const mie::rules::RuleSource& rule : mie::rules::collect_rule_sources(kRepo / "rules")) {
         INFO(rule.file);
         REQUIRE(rule.readable);
@@ -43,6 +45,17 @@ TEST_CASE("the reputation list pinned is the one the owner approved", "[data]") 
     REQUIRE(mie::data::pinned_sha256("reputation.json") ==
             "9bc5eb4e0f46bde371483ef3499fd082e3ab17b928f77eb41d68ca047f782a49");
     REQUIRE(read_file(kRepo / "data" / "reputation.json").size() == 233);
+}
+
+TEST_CASE("the cap's trust data pinned is the one the owner approved", "[data]") {
+    // B-4721: the reference's trusted-publisher list unchanged; the shipped root store (both
+    // hashes measured by the reviewer at 8fe5f73).
+    REQUIRE(mie::data::pinned_sha256("trusted_publishers.json") ==
+            "7d598cd14eb3aa11bea563ea11f5be79be7de53cd21ff29d7bff7356c20f596d");
+    REQUIRE(read_file(kRepo / "config" / "trusted_publishers.json").size() == 2050);
+    REQUIRE(mie::data::pinned_sha256("trust/authenticode_roots.pem") ==
+            "59934744aa41b1432da5196f37e97bac269df7be62bb02d65b74d08d80b6d2c4");
+    REQUIRE(read_file(kRepo / "trust" / "authenticode_roots.pem").size() == 6228);
 }
 
 TEST_CASE("the pins cover the scoring table, the reputation list and every rule file", "[data]") {

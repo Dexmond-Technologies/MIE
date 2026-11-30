@@ -48,6 +48,11 @@ def stage_data(target):
     os.makedirs(os.path.join(target, 'rules'))
     shutil.copyfile(os.path.join(REPO, 'engine', 'data', 'scoring.reference.json'), os.path.join(target, 'scoring.json'))
     shutil.copyfile(os.path.join(REPO, 'data', 'reputation.json'), os.path.join(target, 'reputation.json'))
+    shutil.copyfile(os.path.join(REPO, 'config', 'trusted_publishers.json'),
+                    os.path.join(target, 'trusted_publishers.json'))
+    os.makedirs(os.path.join(target, 'trust'))
+    shutil.copyfile(os.path.join(REPO, 'trust', 'authenticode_roots.pem'),
+                    os.path.join(target, 'trust', 'authenticode_roots.pem'))
     rules = os.path.join(REPO, 'rules')
     for name in sorted(os.listdir(rules)):
         if name.endswith(('.yar', '.yara')) and os.path.isfile(os.path.join(rules, name)):

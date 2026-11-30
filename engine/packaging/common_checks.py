@@ -27,6 +27,16 @@ LEGAL_DIR = PACKAGING_DIR / "legal"
 # unchanged (233 bytes: two EICAR hashes, no trusted hash). Staging and both package tests
 # require exactly this file; a different list needs a new decision, not a new hash here.
 APPROVED_REPUTATION_SHA256 = "9bc5eb4e0f46bde371483ef3499fd082e3ab17b928f77eb41d68ca047f782a49"
+# The owner's decision B-4721: the publisher cap uses the reference's config/trusted_publishers.json
+# UNCHANGED (2,050 bytes), and the shipped root store trust/authenticode_roots.pem (6,228 bytes;
+# its content goes to the owner for a look before release). Hashes measured by the reviewer at 8fe5f73.
+APPROVED_TRUSTED_PUBLISHERS_SHA256 = "7d598cd14eb3aa11bea563ea11f5be79be7de53cd21ff29d7bff7356c20f596d"
+APPROVED_ROOTS_SHA256 = "59934744aa41b1432da5196f37e97bac269df7be62bb02d65b74d08d80b6d2c4"
+APPROVED_DATA_SHA256 = {
+    "reputation.json": APPROVED_REPUTATION_SHA256,
+    "trusted_publishers.json": APPROVED_TRUSTED_PUBLISHERS_SHA256,
+    "trust/authenticode_roots.pem": APPROVED_ROOTS_SHA256,
+}
 
 EXPECTED_FIXED_SENTENCES = {
     "what_it_does": (

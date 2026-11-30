@@ -4,5 +4,6 @@ trust/*.pem binary
 # mie/data_pins.hpp): never convert its line endings either.
 data/*.json -text
 engine/data/*.json -text
+config/*.json -text
 rules/*.yar -text
 rules/*.yara -text

@@ -30,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common_checks import APPROVED_REPUTATION_SHA256, check_worker_and_no_forbidden_programs
+from common_checks import APPROVED_DATA_SHA256, check_worker_and_no_forbidden_programs
 
 PACKAGING_DIR = Path(__file__).resolve().parent
 ENGINE_DIR = PACKAGING_DIR.parent
@@ -680,12 +680,14 @@ def main() -> int:
     )
     write_readme(stage_dir, wording, version, short_sha, signed, args.with_ui)
     data_pins = stage_data(stage_dir, build_dir)
-    reputation_sha256 = next(pin["sha256"] for pin in data_pins if pin["path"] == "reputation.json")
-    if reputation_sha256 != APPROVED_REPUTATION_SHA256:
-        raise RuntimeError(
-            f"data/reputation.json has sha256 {reputation_sha256}; the approved list (B-4588) is "
-            f"{APPROVED_REPUTATION_SHA256}"
-        )
+    pinned = {pin["path"]: pin["sha256"] for pin in data_pins}
+    for approved_path, approved_sha256 in APPROVED_DATA_SHA256.items():
+        if pinned.get(approved_path) != approved_sha256:
+            raise RuntimeError(
+                f"data/{approved_path} has sha256 {pinned.get(approved_path)}; the owner approved "
+                f"{approved_sha256} (B-4588, B-4721)"
+            )
+    reputation_sha256 = pinned["reputation.json"]
 
     files_manifest = []
     for p in sorted(stage_dir.rglob("*")):
@@ -712,6 +714,8 @@ def main() -> int:
         "staged_crt": staged_crt,
         # the data built into the programs; the reputation list is named for the release notes
         "reputation_sha256": reputation_sha256,
+        "trusted_publishers_sha256": pinned["trusted_publishers.json"],
+        "roots_sha256": pinned["trust/authenticode_roots.pem"],
         "data_pins": data_pins,
         "files": files_manifest,
     }
@@ -719,6 +723,8 @@ def main() -> int:
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     print(f"Reputation list data/reputation.json: sha256={reputation_sha256}", flush=True)
+    print(f"Trusted publishers data/trusted_publishers.json: sha256={pinned['trusted_publishers.json']}", flush=True)
+    print(f"Root store data/trust/authenticode_roots.pem: sha256={pinned['trust/authenticode_roots.pem']}", flush=True)
     print(f"Staged {len(files_manifest)} files into {stage_dir}:", flush=True)
     for entry in files_manifest:
         print(f"  {entry['path']} ({entry['size']} bytes, sha256={entry['sha256']})")

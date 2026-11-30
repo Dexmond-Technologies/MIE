@@ -250,9 +250,19 @@ bool load_release_config(const std::filesystem::path& data_dir, Config& out, std
     if (!load_config(data_dir / "scoring.json", data_dir / "reputation.json", data_dir / "rules", config, error)) {
         return false;
     }
+    if (!read_whole_file(data_dir / "trusted_publishers.json", config.trusted_publishers_json)) {
+        error = "the trusted-publisher list cannot be read";
+        return false;
+    }
+    if (!read_whole_file(data_dir / "trust" / "authenticode_roots.pem", config.roots_pem)) {
+        error = "the signature root store cannot be read";
+        return false;
+    }
     std::map<std::string, std::string> files;
     files.emplace("scoring.json", config.scoring_json);
     files.emplace("reputation.json", config.reputation_json);
+    files.emplace("trusted_publishers.json", config.trusted_publishers_json);
+    files.emplace("trust/authenticode_roots.pem", config.roots_pem);
     for (const rules::RuleSource& rule : config.rules) {
         if (!rule.readable) {
             error = "data file cannot be read: rules/" + rule.file;

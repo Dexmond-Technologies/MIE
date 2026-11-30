@@ -43,6 +43,8 @@ struct Staged {
         data = root / "data";
         write_file(data / "scoring.json", read_file(kRepo / "engine" / "data" / "scoring.reference.json"));
         write_file(data / "reputation.json", read_file(kRepo / "data" / "reputation.json"));
+        write_file(data / "trusted_publishers.json", read_file(kRepo / "config" / "trusted_publishers.json"));
+        write_file(data / "trust" / "authenticode_roots.pem", read_file(kRepo / "trust" / "authenticode_roots.pem"));
         for (const auto& entry : fs::directory_iterator(kRepo / "rules")) {
             const std::string extension = entry.path().extension().string();
             if (entry.is_regular_file() && (extension == ".yar" || extension == ".yara")) {
@@ -75,6 +77,8 @@ TEST_CASE("the release loader accepts the staged data and keeps the bytes it che
     REQUIRE(ok);
     REQUIRE(config.scoring_json == read_file(staged.data / "scoring.json"));
     REQUIRE(config.reputation_json == read_file(staged.data / "reputation.json"));
+    REQUIRE(config.trusted_publishers_json == read_file(staged.data / "trusted_publishers.json"));
+    REQUIRE(config.roots_pem == read_file(staged.data / "trust" / "authenticode_roots.pem"));
     REQUIRE_FALSE(config.rules.empty());
     for (const auto& rule : config.rules) {
         INFO(rule.file);
@@ -101,6 +105,20 @@ TEST_CASE("the release loader refuses any difference from the pinned data", "[da
         fs::remove(staged.data / "reputation.json");
         REQUIRE_FALSE(loads(staged, config, error));
         REQUIRE(error == "the reputation list cannot be read");
+    }
+    {
+        Staged staged;
+        fs::remove(staged.data / "trust" / "authenticode_roots.pem");
+        REQUIRE_FALSE(loads(staged, config, error));
+        REQUIRE(error == "the signature root store cannot be read");
+    }
+    {
+        Staged staged;
+        std::string text = read_file(staged.data / "trusted_publishers.json");
+        text.push_back('\n');
+        write_file(staged.data / "trusted_publishers.json", text);
+        REQUIRE_FALSE(loads(staged, config, error));
+        REQUIRE(error.rfind("data file changed: trusted_publishers.json (sha256 ", 0) == 0);
     }
     {
         Staged staged;

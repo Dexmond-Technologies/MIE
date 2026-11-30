@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 
 from common_checks import (
+    APPROVED_DATA_SHA256,
     APPROVED_REPUTATION_SHA256,
     LINUX_PACKAGE_PROGRAMS,
     PINS_PATH,
@@ -372,6 +373,8 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         "/opt/dexmond-mie/README.txt": 0o644,
         "/opt/dexmond-mie/data/scoring.json": 0o644,
         "/opt/dexmond-mie/data/reputation.json": 0o644,
+        "/opt/dexmond-mie/data/trusted_publishers.json": 0o644,
+        "/opt/dexmond-mie/data/trust/authenticode_roots.pem": 0o644,
         "/opt/dexmond-mie/licenses/THIRD-PARTY-NOTICES.txt": 0o644,
         "/usr/bin/mie": 0o755,
         "/etc/xdg/autostart/dexmond-mie-service.desktop": 0o644,
@@ -401,11 +404,12 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         if mode & 0o6000:
             l3_errors.append(f"{fpath} has setuid/setgid bit ({oct(mode)})")
 
-    installed_reputation = Path("/opt/dexmond-mie/data/reputation.json")
-    if installed_reputation.is_file():
-        digest = hashlib.sha256(installed_reputation.read_bytes()).hexdigest()
-        if digest != APPROVED_REPUTATION_SHA256:
-            l3_errors.append(f"{installed_reputation} has sha256 {digest}, the approved list is {APPROVED_REPUTATION_SHA256}")
+    for approved_path, approved_sha256 in APPROVED_DATA_SHA256.items():
+        installed = Path("/opt/dexmond-mie/data") / approved_path
+        if installed.is_file():
+            digest = hashlib.sha256(installed.read_bytes()).hexdigest()
+            if digest != approved_sha256:
+                l3_errors.append(f"{installed} has sha256 {digest}, the approved file has {approved_sha256}")
 
     for root_str, dirs, files in os.walk("/opt/dexmond-mie"):
         for item in [*dirs, *files]:

@@ -138,6 +138,9 @@ struct Config {
     std::string reputation_json;
     std::vector<rules::RuleSource> rules;
     bool use_reputation = true;
+    // The publisher cap's trust data (read by load_release_config only; empty otherwise).
+    std::string trusted_publishers_json;
+    std::string roots_pem;
 };
 
 // Reads the scoring table, the reputation list and the rule files. Returns false with `error`
@@ -147,7 +150,8 @@ bool load_config(const std::filesystem::path& scoring, const std::filesystem::pa
                  const std::filesystem::path& rules_directory, Config& out, std::string& error);
 
 // The release's loader: reads `data_dir`/scoring.json, reputation.json and rules/ (as
-// load_config), then refuses unless the bytes read are exactly the data pinned into this
+// load_config) and the cap's trust data (trusted_publishers.json, trust/authenticode_roots.pem),
+// then refuses unless the bytes read are exactly the data pinned into this
 // build (mie/data_pins.hpp): nothing missing, nothing changed, no further rule file, every rule
 // file readable. The bytes checked are the bytes kept in `out`.
 bool load_release_config(const std::filesystem::path& data_dir, Config& out, std::string& error);
