@@ -79,6 +79,12 @@ Hashes hashes_of(std::span<const std::uint8_t> data) {
 
 enum class Reputation { None, Malicious, Trusted };
 
+// D-6 (F-14; the fix branch's reputation.PROTECTED_MALICIOUS at 79561d1): the built-in EICAR test
+// file digests, which can never be trusted.
+constexpr std::string_view kProtectedMalicious[] = {
+    "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f",
+    "131f95c51cc819465fa1797f6ccacf9d494aaaff46fa3eac73ae63ffbdfd8267"};
+
 // reputation.lookup: the known-bad list is asked first, then the trusted list.
 Reputation look_up(const std::map<std::string, std::string>& malicious,
                    const std::map<std::string, std::string>& trusted, const std::string& sha256,
@@ -290,6 +296,13 @@ Engine::Engine(const ScoringTable& table, const rules::RuleSet& rules, std::stri
     if (!document.is_discarded()) {
         load_list(document, "malicious", malicious_);
         load_list(document, "trusted", trusted_);
+    }
+    // D-6 (F-14): dropped from the trusted list at load. The list never changes afterwards (v1 has
+    // no "trust" action), so the lookup can never find them there either.
+    if (options_.d6_protected_eicar) {
+        for (const std::string_view digest : kProtectedMalicious) {
+            trusted_.erase(std::string(digest));
+        }
     }
 }
 

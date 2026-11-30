@@ -40,6 +40,7 @@ struct ProfileSwitches {
     bool d11_exact_api_positions = false;      // D-11 (F-13)
     bool d4_no_dll_zero_entry = false;         // D-4 (F-10)
     bool d5_whole_file = false;                // D-5 (R-5 and its fix-branch rows, P2-1)
+    bool d6_protected_eicar = false;           // D-6 (F-14)
     SignatureSwitches signature;
     bool operator==(const ProfileSwitches&) const = default;
 };

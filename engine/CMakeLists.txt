@@ -459,5 +459,10 @@ if(MIE_BUILD_TESTS)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/p2_1_cases.py
                      $<TARGET_FILE:mie-parity-run> ${MIE_REPO_ROOT})
     set_tests_properties(p2_1_cases PROPERTIES TIMEOUT 600)
+    # D-6 (F-14): the EICAR digests are never trusted in stage 1.
+    add_test(NAME d6_cases
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/d6_cases.py
+                     $<TARGET_FILE:mie-parity-run> ${MIE_REPO_ROOT})
+    set_tests_properties(d6_cases PROPERTIES TIMEOUT 600)
   endif()
 endif()

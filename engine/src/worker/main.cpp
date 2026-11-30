@@ -320,6 +320,7 @@ std::unique_ptr<Prepared> prepare(mie::worker::Job& job) {
         options.d11_exact_api_positions = prepared->table.switches.d11_exact_api_positions;
         options.d4_no_dll_zero_entry = prepared->table.switches.d4_no_dll_zero_entry;
         options.d5_whole_file = prepared->table.switches.d5_whole_file;
+        options.d6_protected_eicar = prepared->table.switches.d6_protected_eicar;
         if (!job.roots_pem.empty() && !job.trusted_publishers_json.empty()) {
             const mie::SignatureSwitches& from = prepared->table.switches.signature;
             mie::signature::Options signature_options;

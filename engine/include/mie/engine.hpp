@@ -75,6 +75,8 @@ struct EngineOptions {
     // D-5 (R-5, F-2, F-4 data, F-11 done differently, F-12, F-20, P2-1): no blind zone up to the
     // hard size; unopened containers named and not fully scanned.
     bool d5_whole_file = false;
+    // D-6 (F-14): the built-in EICAR digests are never trusted.
+    bool d6_protected_eicar = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

@@ -101,6 +101,7 @@ PARITY_SWITCHES = {
     'd11_exact_api_positions': False,
     'd4_no_dll_zero_entry': False,
     'd5_whole_file': False,
+    'd6_protected_eicar': False,
     'signature': {
         'verify_every_entry': False,
         'accept_unread_fields': True,
