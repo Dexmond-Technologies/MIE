@@ -20,6 +20,13 @@ DEFAULT = os.path.join(REPO, 'engine', 'data', 'rules-stage1')
 
 RULE = re.compile(r'\brule\s+(\w+)\s*(?::[^{]*)?\{(.*?)\n\}', re.S)
 SEVERITY = re.compile(r'\bseverity\s*=\s*"([^"]*)"')
+CATEGORY = re.compile(r'\bcategory\s*=\s*"([^"]*)"')
+# D-4 (i), the reviewer's family lint (gates file §24): every rule lands in exactly one known family.
+# The engine (engine.cpp, core._add_yara_findings) puts a critical rule in critical_yara, a rule
+# with category "imports" in imports, one with "packer" in the packer evidence, any other in yara
+# by its severity. An unknown severity or category would fall back silently, so it is refused.
+KNOWN_SEVERITIES = {'critical', 'high', 'medium', 'low'}
+KNOWN_CATEGORIES = {'imports', 'packer'}
 CONDITION = re.compile(r'\bcondition\s*:(.*)$', re.S)
 # D2-C1 (reviewer): the condition must BEGIN with a test that the leading bytes ARE something, as a
 # top-level "and": `uintN(0) == 0x...` followed by `and`, or a string required AT offset 0 (alone or
@@ -55,6 +62,11 @@ def lint_text(name, text, notes=None):
         return None
     for rule, body in rules:
         severity = SEVERITY.search(body)
+        category = CATEGORY.search(body)
+        if not severity or severity.group(1).lower() not in KNOWN_SEVERITIES:
+            problems.append(f'{name}: rule {rule} has no known severity ({severity.group(1) if severity else "none"})')
+        if category and category.group(1) not in KNOWN_CATEGORIES:
+            problems.append(f'{name}: rule {rule} has an unknown category ({category.group(1)}): no known family')
         condition = CONDITION.search(body)
         if severity and severity.group(1).lower() == 'critical':
             text_of_condition = condition.group(1).strip() if condition else ''
@@ -89,6 +101,8 @@ def self_test():
     not_mz = 'rule T { meta: severity = "critical" strings: $a = "x" condition: uint16(0) != 0x5A4D and $a\n}'
     under_or = 'rule T { meta: severity = "critical" strings: $a = "x" condition: $a or uint16(0) == 0x5A4D\n}'
     at_or = 'rule T { meta: severity = "critical" strings: $a = "x" condition: $a at 0 or $a\n}'
+    typo_category = 'rule T { meta: severity = "high" category = "import" strings: $a = "x" condition: $a\n}'
+    no_severity = 'rule T { meta: strings: $a = "x" condition: $a\n}'
     and_then_or = 'rule T { meta: severity = "critical" strings: $a = "x" condition: uint16(0) == 0x5A4D and $a or $b\n}'
     grouped = 'rule T { meta: severity = "critical" strings: $a = "x" condition: uint16(0) == 0x5A4D and ($a or $b)\n}'
     expected = 'rule T is "critical" without a file-type condition'
@@ -97,6 +111,10 @@ def self_test():
                   ('and_then_or.yar', and_then_or)))
     clean = (lint_text('good.yar', good) == [] and lint_text('high.yar', high) == [] and
              lint_text('a.yar', anchored) == [] and lint_text('grouped.yar', grouped) == [])
+    families = (lint_text('t.yar', typo_category) == ['t.yar: rule T has an unknown category (import): no known family']
+                and lint_text('n.yar', no_severity) == ['n.yar: rule T has no known severity (none)'])
+    print(f"{'CAUGHT' if families else 'MISSED'}  an unknown category and a missing severity (family lint)")
+    caught = caught and families
     print(f"{'CAUGHT' if caught else 'MISSED'}  critical rules without a top-level == test of the leading bytes "
           f"(none; only != MZ; the test under or; `at 0` under or; a top-level or after the and)")
     print(f"{'OK    ' if clean else 'BROKEN'}  a critical rule with one, and a high rule without one, pass")
@@ -117,7 +135,7 @@ def main():
         print('FAIL  ' + p)
     if unreadable:
         return 2
-    print(f"rules_lint: {folder}: {'every critical rule has a file-type condition' if not problems else str(len(problems)) + ' failed'}")
+    print(f"rules_lint: {folder}: {'every rule has a known severity and family; every critical rule a file-type condition' if not problems else str(len(problems)) + ' failed'}")
     return 1 if problems else 0
 
 
