@@ -7,7 +7,7 @@
     "what_it_does": "Dexmond MIE checks files and reports what it finds. It has not been tested against real malware.",
     "account_boundary": "Other user accounts on this computer cannot control MIE. Programs that run under your own account can.",
     "linux_scope": "This version does not judge Linux programs. It checks Windows programs, scripts, documents and archives.",
-    "no_scan_engine": "This build contains the background service and the command line only. The scan engine is not part of this build. Nothing is being scanned."
+    "scan_scope": "MIE scans the files and folders you ask it to scan, each file in a separate program. It does not watch folders and does not scan anything on its own."
   },
   "windows": {
     "autostart_task": "Start MIE's background service when I sign in",

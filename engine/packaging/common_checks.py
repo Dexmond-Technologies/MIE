@@ -41,9 +41,9 @@ EXPECTED_FIXED_SENTENCES = {
         "This version does not judge Linux programs. "
         "It checks Windows programs, scripts, documents and archives."
     ),
-    "no_scan_engine": (
-        "This build contains the background service and the command line only. "
-        "The scan engine is not part of this build. Nothing is being scanned."
+    "scan_scope": (
+        "MIE scans the files and folders you ask it to scan, each file in a separate program. "
+        "It does not watch folders and does not scan anything on its own."
     ),
 }
 
@@ -259,7 +259,7 @@ def check_wording(
             )
 
     # Check README.txt sentences
-    for key in ("what_it_does", "account_boundary", "no_scan_engine"):
+    for key in ("what_it_does", "account_boundary", "scan_scope"):
         if EXPECTED_FIXED_SENTENCES[key] not in readme_text:
             errors.append(f"README.txt missing exact sentence {key!r}")
 
@@ -275,7 +275,7 @@ def check_wording(
     if debian_control_description is not None:
         errors.extend(find_forbidden_words(debian_control_description, "DEBIAN/control Description"))
         normalized_desc = " ".join(debian_control_description.split())
-        for key in ("what_it_does", "account_boundary", "linux_scope", "no_scan_engine"):
+        for key in ("what_it_does", "account_boundary", "linux_scope", "scan_scope"):
             if EXPECTED_FIXED_SENTENCES[key] not in normalized_desc:
                 errors.append(f"DEBIAN/control Description missing exact sentence {key!r}")
 

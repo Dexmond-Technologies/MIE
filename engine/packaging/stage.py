@@ -495,7 +495,7 @@ def write_readme(
     if os.name != "nt":
         lines.append(fs["linux_scope"])
         lines.append("")
-    lines.append(fs["no_scan_engine"])
+    lines.append(fs["scan_scope"])
     lines.append("")
 
     plat_cfg = wording["windows"] if os.name == "nt" else wording["linux"]

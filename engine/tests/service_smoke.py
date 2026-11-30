@@ -1,23 +1,35 @@
 #!/usr/bin/env python3
-"""CI test: the service skeleton and the command line talk over the local channel.
+"""CI test: the service and the command line talk over the local channel, and scan.
 
-Usage: service_smoke.py <path to mie-service> <path to mie>
+Usage: service_smoke.py <path to mie-service> <path to mie> <repository>
 
-Checks: the service starts and answers ping and status; an unknown operation is refused
-by the command line; a second service on the same endpoint exits with code 3; shutdown
-stops the service with exit code 0; afterwards the command line reports "not reachable"
-(exit code 4); the service opened no TCP or UDP listening port (checked on Linux from
-/proc, where the process's sockets can be listed without extra tools).
+Checks: the service refuses to start on data that is not this build's (exit 7); it starts on
+the repository's data (staged here as stage.py stages it) and answers ping and status, with the
+engine ready and the pinned reputation list named; `mie scan` gives CLEAN (exit 0) for a plain
+text file, MALICIOUS (exit 2) for the EICAR test file made here, NOT SCANNED (exit 3) for a
+missing path and, on Linux, a symbolic link; a folder scan reports every file and exits 2; an
+unknown operation is refused by the command line; a second service on the same endpoint exits
+with code 3; shutdown stops the service with exit code 0; afterwards the command line reports
+"not reachable" (exit code 4); the service opened no TCP or UDP listening port (checked on
+Linux from /proc, where the process's sockets can be listed without extra tools).
+
+The only test file with a detection is EICAR, the industry's harmless test string, made here
+from two halves (no file of the repository holds it whole) and never downloaded.
 """
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-SERVICE, CLI = sys.argv[1], sys.argv[2]
+SERVICE, CLI, REPO = sys.argv[1], sys.argv[2], sys.argv[3]
 failures = []
+# The owner's reputation option A (B-4588); also engine/packaging/common_checks.py.
+APPROVED_REPUTATION_SHA256 = '9bc5eb4e0f46bde371483ef3499fd082e3ab17b928f77eb41d68ca047f782a49'
+EICAR = ('X5O!P%@AP[4\\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*').encode('ascii')
 
 
 def check(name, condition, detail=''):
@@ -26,9 +38,46 @@ def check(name, condition, detail=''):
         failures.append(name)
 
 
-def cli(endpoint, *args):
-    out = subprocess.run([CLI, '--endpoint', endpoint, *args], capture_output=True, timeout=30)
+def cli(endpoint, *args, timeout=30):
+    out = subprocess.run([CLI, '--endpoint', endpoint, *args], capture_output=True, timeout=timeout)
     return out.returncode, out.stdout.decode('utf-8', 'replace').strip(), out.stderr.decode('utf-8', 'replace').strip()
+
+
+def stage_data(target):
+    """data/ as engine/packaging/stage.py lays it out, from the repository's files."""
+    os.makedirs(os.path.join(target, 'rules'))
+    shutil.copyfile(os.path.join(REPO, 'engine', 'data', 'scoring.reference.json'), os.path.join(target, 'scoring.json'))
+    shutil.copyfile(os.path.join(REPO, 'data', 'reputation.json'), os.path.join(target, 'reputation.json'))
+    rules = os.path.join(REPO, 'rules')
+    for name in sorted(os.listdir(rules)):
+        if name.endswith(('.yar', '.yara')) and os.path.isfile(os.path.join(rules, name)):
+            shutil.copyfile(os.path.join(rules, name), os.path.join(target, 'rules', name))
+    return target
+
+
+def grant_container_access():
+    """Windows: the worker's AppContainer (ALL APPLICATION PACKAGES, S-1-15-2-1) must be able to
+    read the program folder. The installer does this for the product; worker_cases.py does it
+    for the build folder too, but may run after this test."""
+    folder = os.path.dirname(os.path.abspath(SERVICE))
+    granted = subprocess.run(['icacls', folder, '/grant', '*S-1-15-2-1:(OI)(CI)(RX)'],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    print('setup: icacls %s grant S-1-15-2-1 read+execute: exit %d, %s' % (
+        folder, granted.returncode, granted.stdout.decode('ascii', 'replace').strip()[-200:]), flush=True)
+
+
+def intact(path, digest):
+    """The file is still there with these bytes (on Windows another scanner may take it away)."""
+    try:
+        with open(path, 'rb') as f:
+            return hashlib.sha256(f.read()).hexdigest() == digest
+    except OSError:
+        return False
+
+
+def scan_lines(out):
+    """The JSON lines of `mie --json scan`."""
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
 def inet_sockets_of(pid):
@@ -59,6 +108,9 @@ def inet_sockets_of(pid):
     return count
 
 
+if os.name == 'nt':
+    grant_container_access()
+
 with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
     if os.name == 'nt':
         endpoint = r'\\.\pipe\DexmondMIE.smoke.%d' % os.getpid()
@@ -69,10 +121,30 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
     code, _, err = cli(endpoint, 'ping')
     check('command line reports "not reachable" when no service runs', code == 4, f'(exit {code}: {err})')
 
-    service = subprocess.Popen([SERVICE, '--endpoint', endpoint], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    data = stage_data(os.path.join(tmp, 'data'))
+    # Data that is not this build's: the service must not start (exit 7), before it listens.
+    changed = stage_data(os.path.join(tmp, 'data-changed'))
+    with open(os.path.join(changed, 'reputation.json'), 'rb') as f:
+        text = f.read()
+    assert b'"trusted": {}' in text
+    with open(os.path.join(changed, 'reputation.json'), 'wb') as f:
+        f.write(text.replace(b'"trusted": {}', b'"trusted": {"' + b'0' * 64 + b'": "x"}'))
+    for label, folder, expected in (('a trusted hash added to the reputation list', changed,
+                                     'data file changed: reputation.json'),
+                                    ('no data folder', os.path.join(tmp, 'no-such-folder'),
+                                     'the scoring table cannot be read')):
+        refused = subprocess.run([SERVICE, '--endpoint', endpoint, '--data', folder], capture_output=True, timeout=60)
+        refused_err = refused.stderr.decode('utf-8', 'replace').strip()
+        check(f'the service will not start on data that is not this build\'s ({label}): exit 7',
+              refused.returncode == 7 and expected in refused_err, f'(exit {refused.returncode}: {refused_err})')
+    code, _, err = cli(endpoint, 'ping')
+    check('nothing listens after the refusals', code == 4, f'(exit {code}: {err})')
+
+    service = subprocess.Popen([SERVICE, '--endpoint', endpoint, '--data', data], stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE)
     try:
         ready = False
-        for _ in range(100):
+        for _ in range(600):  # the workers are started and made ready before the service listens
             code, out, err = cli(endpoint, 'ping')
             if code == 0:
                 ready = True
@@ -89,15 +161,74 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
             code, out, err = cli(endpoint, 'status')
             status = json.loads(out) if code == 0 else {}
             check('status answers', code == 0, f'(exit {code}: {err})')
-            check('status says the engine is absent (nothing is scanned yet)',
-                  status.get('engine') == 'absent' and status.get('monitoring') is False and status.get('rules') == 'OFF',
-                  f'({status})')
+            check('status says the engine is ready, with the rules ON and the approved reputation list',
+                  status.get('engine') == 'ready' and status.get('monitoring') is False and status.get('rules') == 'ON'
+                  and len(status.get('rules_sha256', '')) == 64 and status.get('profile') in ('parity', 'stage1')
+                  and status.get('reputation_sha256') == APPROVED_REPUTATION_SHA256, f'({status})')
+
+            files = os.path.join(tmp, 'files')
+            os.mkdir(files)
+            plain = os.path.join(files, 'plain.txt')
+            with open(plain, 'wb') as f:
+                f.write(b'A plain text file with nothing in it worth a finding.\n' * 20)
+            eicar = os.path.join(files, 'eicar.com')
+            with open(eicar, 'wb') as f:
+                f.write(EICAR)
+            eicar_sha256 = hashlib.sha256(EICAR).hexdigest()
+            check('the test file made here is the EICAR test file of the reputation list',
+                  eicar_sha256 == '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f')
+
+            code, out, err = cli(endpoint, '--json', 'scan', plain, timeout=180)
+            lines = scan_lines(out) if code in (0, 1, 2, 3) else []
+            verdict = lines[0]['result'].get('verdict') if len(lines) == 1 and lines[0].get('result') else None
+            check('scan of a plain text file: CLEAN, exit 0', code == 0 and verdict == 'CLEAN',
+                  f'(exit {code}: {out[:400]} {err})')
+            # On Windows the system's own scanner may block or remove the test file. Then the
+            # EICAR cases are NOT RUN (never a pass); on Linux they must run.
+            eicar_usable = intact(eicar, eicar_sha256)
+            if eicar_usable:
+                code, out, err = cli(endpoint, '--json', 'scan', eicar, timeout=180)
+                eicar_usable = intact(eicar, eicar_sha256)
+            if eicar_usable:
+                lines = scan_lines(out) if code in (0, 1, 2, 3) else []
+                result = lines[0].get('result') or {} if len(lines) == 1 else {}
+                check('scan of the EICAR test file: MALICIOUS, exit 2, with its SHA-256',
+                      code == 2 and str(result.get('verdict', '')).startswith('MALICIOUS')
+                      and result.get('hashes', {}).get('sha256') == eicar_sha256,
+                      f'(exit {code}: {out[:600]} {err})')
+            elif os.name == 'nt':
+                print('NOT RUN  scan of the EICAR test file: the file was blocked or removed on this system '
+                      '(not by MIE); the folder scan below is NOT RUN too')
+            else:
+                check('the EICAR test file stays in place for the scan', False)
+            code, out, err = cli(endpoint, 'scan', os.path.join(files, 'no-such-file'), timeout=180)
+            check('scan of a missing path: NOT SCANNED, exit 3', code == 3 and out.startswith('NOT SCANNED'),
+                  f'(exit {code}: {out} {err})')
+            if os.name != 'nt':
+                link = os.path.join(tmp, 'link-to-plain')
+                os.symlink(plain, link)
+                code, out, err = cli(endpoint, 'scan', link, timeout=180)
+                check('scan of a symbolic link: NOT SCANNED (not followed), exit 3',
+                      code == 3 and out.startswith('NOT SCANNED'), f'(exit {code}: {out} {err})')
+            else:
+                print('NOT RUN  scan of a symbolic link: making one needs a right the Windows runner may not give')
+            if eicar_usable:
+                code, out, err = cli(endpoint, '--json', 'scan', files, timeout=300)
+                lines = scan_lines(out) if code in (0, 1, 2, 3) else []
+                names = sorted(os.path.basename(line.get('path', '')) for line in lines)
+                check('scan of a folder: one line per file, exit 2 (one MALICIOUS)',
+                      code == 2 and names == ['eicar.com', 'plain.txt'], f'(exit {code}: {names} {err})')
+            code, out, err = cli(endpoint, 'scan', timeout=30)
+            check('mie scan without a path is a usage error with exit 3, never 2 (MALICIOUS)', code == 3,
+                  f'(exit {code}: {err[:200]})')
+            code, out, err = cli(endpoint, 'status')
+            check('the service still answers after the scans', code == 0, f'(exit {code}: {err})')
             check('status carries protocol 1 and result schema 1',
                   status.get('protocol') == 1 and status.get('result_schema') == 1, f'({status})')
             check('status carries the pid of the service', status.get('pid') == service.pid,
                   f'(status {status.get("pid")}, started {service.pid})')
 
-            second = subprocess.run([SERVICE, '--endpoint', endpoint], capture_output=True, timeout=30)
+            second = subprocess.run([SERVICE, '--endpoint', endpoint, '--data', data], capture_output=True, timeout=60)
             check('a second service on the same endpoint exits with code 3', second.returncode == 3,
                   f'(exit {second.returncode}: {second.stderr.decode("utf-8", "replace").strip()})')
 
@@ -108,7 +239,7 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
                 n = inet_sockets_of(service.pid)
                 check('the service holds no socket other than Unix-domain sockets', n == 0, f'({n} found)')
             else:
-                print('NOT RUN  no-TCP/UDP-socket check: only implemented for Linux in week 0')
+                print('NOT RUN  no-TCP/UDP-socket check: only implemented for Linux')
 
             code, out, err = cli(endpoint, 'shutdown')
             check('shutdown is accepted', code == 0, f'(exit {code}: {out} {err})')
@@ -122,10 +253,11 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
             check('command line reports "not reachable" after shutdown', code == 4, f'(exit {code}: {err})')
 
             # the endpoint can be used again
-            again = subprocess.Popen([SERVICE, '--endpoint', endpoint], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            again = subprocess.Popen([SERVICE, '--endpoint', endpoint, '--data', data], stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE)
             try:
                 ok = False
-                for _ in range(100):
+                for _ in range(600):
                     code, out, err = cli(endpoint, 'ping')
                     if code == 0:
                         ok = True
@@ -168,7 +300,8 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
                 code, out, err = cli(held_endpoint, 'ping')
                 check('command line: channel name held by another account gives exit 6 and the plain sentence',
                       code == 6 and HELD in err, f'(exit {code}: {err})')
-                refused = subprocess.run([SERVICE, '--endpoint', held_endpoint], capture_output=True, timeout=30)
+                refused = subprocess.run([SERVICE, '--endpoint', held_endpoint, '--data', data], capture_output=True,
+                                         timeout=60)
                 refused_err = refused.stderr.decode('utf-8', 'replace').strip()
                 check('service: channel name held by another account gives exit 5 and the plain sentence',
                       refused.returncode == 5 and HELD in refused_err,

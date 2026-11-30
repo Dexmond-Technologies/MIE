@@ -462,7 +462,7 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
         cwd=str(install_dir),
     )
     ready = False
-    for _ in range(80):
+    for _ in range(600):  # the service makes its first worker ready before it listens
         ping = subprocess.run([str(mie_exe), "ping"], capture_output=True, text=True, env=env, timeout=10)
         if ping.returncode == 0:
             body = json.loads(ping.stdout.strip())
@@ -486,15 +486,31 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
         svc.wait(timeout=10)
         return False, f"mie status failed: rc={st.returncode} {st.stderr}", None
     st_body = json.loads(st.stdout.strip())
-    if st_body.get("ok") is not True or st_body.get("engine") != "absent" or st_body.get("pid") != svc.pid:
+    if (
+        st_body.get("ok") is not True
+        or st_body.get("engine") != "ready"
+        or st_body.get("rules") != "ON"
+        or st_body.get("reputation_sha256") != APPROVED_REPUTATION_SHA256
+        or st_body.get("pid") != svc.pid
+    ):
         svc.kill()
         svc.wait(timeout=10)
         return False, f"unexpected status payload: {st_body} (expected pid={svc.pid})", None
 
+    # One scan through the installed service and its confined worker: a plain text file is CLEAN.
+    plain = Path(tempfile.mkdtemp(prefix="mie-pkg-scan-")) / "plain.txt"
+    plain.write_bytes(b"A plain text file with nothing in it worth a finding.\n" * 20)
+    sc = subprocess.run([str(mie_exe), "scan", str(plain)], capture_output=True, text=True, env=env, timeout=180)
+    shutil.rmtree(plain.parent, ignore_errors=True)
+    if sc.returncode != 0 or not sc.stdout.startswith("CLEAN"):
+        svc.kill()
+        svc.wait(timeout=10)
+        return False, f"mie scan of a plain text file: rc={sc.returncode} out={sc.stdout!r} err={sc.stderr!r}", None
+
     return (
         True,
         f"mie version={ver.stdout.strip()!r}; mie-worker unconfined exit=43 (main reached); "
-        f"mie-service(pid={svc.pid}) answered ping and status",
+        f"mie-service(pid={svc.pid}) answered ping and status (engine ready, rules ON); a plain file scanned CLEAN",
         svc,
     )
 

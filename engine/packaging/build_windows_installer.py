@@ -113,7 +113,7 @@ def render_wording_iss(
         welcome_paragraphs = [
             fs["what_it_does"],
             fs["account_boundary"],
-            fs["no_scan_engine"],
+            fs["scan_scope"],
         ]
     else:
         banner = wording["unsigned_banner"]
@@ -124,7 +124,7 @@ def render_wording_iss(
             wording["unsigned_notice"],
             fs["what_it_does"],
             fs["account_boundary"],
-            fs["no_scan_engine"],
+            fs["scan_scope"],
         ]
 
     welcome_body = "%n%n".join(iss_messages_escape(p) for p in welcome_paragraphs)

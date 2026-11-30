@@ -112,7 +112,7 @@ def format_deb_description(wording: dict, signed: bool) -> str:
             fs["what_it_does"],
             fs["account_boundary"],
             fs["linux_scope"],
-            fs["no_scan_engine"],
+            fs["scan_scope"],
         ]
     )
 

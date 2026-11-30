@@ -124,7 +124,7 @@ def run_normal_user_smoke(
     )
     try:
         ready = False
-        for _ in range(80):
+        for _ in range(600):  # the service makes its first worker ready before it listens
             ping = subprocess.run([str(mie_bin), "ping"], capture_output=True, text=True, timeout=10)
             if ping.returncode == 0:
                 body = json.loads(ping.stdout.strip())
@@ -142,8 +142,22 @@ def run_normal_user_smoke(
         if st.returncode != 0:
             return False, f"mie status failed: rc={st.returncode} err={st.stderr}"
         st_body = json.loads(st.stdout.strip())
-        if st_body.get("ok") is not True or st_body.get("engine") != "absent" or st_body.get("pid") != svc.pid:
+        if (
+            st_body.get("ok") is not True
+            or st_body.get("engine") != "ready"
+            or st_body.get("rules") != "ON"
+            or st_body.get("reputation_sha256") != APPROVED_REPUTATION_SHA256
+            or st_body.get("pid") != svc.pid
+        ):
             return False, f"unexpected status body: {st_body}"
+
+        # One scan through the installed service and its confined worker: a plain text file is CLEAN.
+        with tempfile.TemporaryDirectory(prefix="mie-pkg-scan-") as scan_dir:
+            plain = Path(scan_dir) / "plain.txt"
+            plain.write_bytes(b"A plain text file with nothing in it worth a finding.\n" * 20)
+            sc = subprocess.run([str(mie_bin), "scan", str(plain)], capture_output=True, text=True, timeout=180)
+        if sc.returncode != 0 or not sc.stdout.startswith("CLEAN"):
+            return False, f"mie scan of a plain text file: rc={sc.returncode} out={sc.stdout!r} err={sc.stderr!r}"
 
         total_sock, non_unix = non_unix_sockets_of(svc.pid)
         if total_sock < 1 or non_unix != 0:
@@ -162,7 +176,7 @@ def run_normal_user_smoke(
 
     return (
         True,
-        f"uid={os.geteuid()} {ver.stdout.strip()!r}, ping/status ok, "
+        f"uid={os.geteuid()} {ver.stdout.strip()!r}, ping/status ok (engine ready, rules ON), plain file CLEAN, "
         f"sockets=(unix={total_sock}, non_unix={non_unix}), {ldd_detail}",
     )
 

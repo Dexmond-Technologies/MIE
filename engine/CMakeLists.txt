@@ -247,11 +247,19 @@ target_include_directories(mie_channel PUBLIC include)
 target_link_libraries(mie_channel PUBLIC nlohmann_json::nlohmann_json)
 
 # ---- programs ----------------------------------------------------------------------
-add_executable(mie-service src/service/main.cpp)
-target_link_libraries(mie-service PRIVATE mie_channel mie_core Threads::Threads)
+if(MIE_WITH_RULES)
+  # The service scans through confined workers (worker host), so it exists only with the rules
+  # engine; every release and every CI test build has it. It finds mie-worker next to itself.
+  add_executable(mie-service src/service/main.cpp)
+  target_link_libraries(mie-service PRIVATE mie_worker_host mie_channel mie_core Threads::Threads)
+  add_dependencies(mie-service mie-worker)
+endif()
 
 add_executable(mie src/cli/main.cpp)
 target_link_libraries(mie PRIVATE mie_channel)
+if(WIN32)
+  target_link_libraries(mie PRIVATE shell32)  # CommandLineToArgvW: the arguments as UTF-8
+endif()
 
 add_executable(mie-probe src/probe/main.cpp)
 target_link_libraries(mie-probe PRIVATE mie_core)
@@ -324,13 +332,18 @@ if(MIE_BUILD_TESTS)
   add_test(NAME parity_primitives
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_primitives.py
                    $<TARGET_FILE:mie-probe> ${MIE_REPO_ROOT})
-  add_test(NAME service_smoke
-           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/service_smoke.py
-                   $<TARGET_FILE:mie-service> $<TARGET_FILE:mie>)
+  if(MIE_WITH_RULES)
+    add_test(NAME service_smoke
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/service_smoke.py
+                     $<TARGET_FILE:mie-service> $<TARGET_FILE:mie> ${MIE_REPO_ROOT})
+  endif()
   add_test(NAME scoring_vectors
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scoring_vectors_test.py
                    $<TARGET_FILE:mie-scoring-check> ${MIE_REPO_ROOT})
-  set_tests_properties(unit io_cases parity_primitives service_smoke scoring_vectors PROPERTIES TIMEOUT 300)
+  set_tests_properties(unit io_cases parity_primitives scoring_vectors PROPERTIES TIMEOUT 300)
+  if(MIE_WITH_RULES)
+    set_tests_properties(service_smoke PROPERTIES TIMEOUT 300)
+  endif()
   add_test(NAME strings_parity
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/strings_parity.py
                    $<TARGET_FILE:mie-probe> ${MIE_REPO_ROOT})

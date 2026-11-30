@@ -87,17 +87,37 @@ JSON text: one object with exactly these fields; any other field is refused, not
 
 Operations of version 1:
 
-| op | built in week 0 | request body | response body |
+| op | built | request body | response body |
 |---|---|---|---|
 | `ping` | yes | none | `{"ok":true,"pong":true}` |
-| `status` | yes | none | `ok`, `service`, `version`, `protocol`, `result_schema`, `pid`, `engine` (`absent` in week 0), `monitoring`, `rules` (`ON`, `DEGRADED`, `OFF`), `profile`, `rules_sha256` (both empty in week 0) |
+| `status` | yes | none | `ok`, `service`, `version`, `protocol`, `result_schema`, `pid`, `engine` (`ready`, or `unavailable` when no worker could be made ready), `engine_detail` (why, when unavailable), `monitoring`, `rules` (`ON`, `DEGRADED`, `OFF`), `profile`, `rules_sha256` (both empty when unavailable), `reputation_sha256` (the reputation list pinned into this build) |
 | `shutdown` | yes | none | `{"ok":true,"stopping":true}` |
-| `scan` | no (reserved) | `{"path": text}` | a result in format 2 |
+| `scan` | yes (S4) | `{"path": text}`: exactly this field; UTF-8; an absolute path | `{"ok":true,"result":` a result in format 2 `}`. Refused: `{"ok":false,"error":E}` with E = `bad_request`, `bad_path` (empty, NUL, longer than 32,767 bytes), `path_not_absolute`, `engine_unavailable` (with `detail`), `answer_not_sent` (the result did not fit a frame). A path that cannot be opened as a regular file (missing, link, folder, device) is not an error: its result is `not_scanned` with the reason. |
 | `quarantine.list`, `quarantine.add`, `quarantine.restore`, `quarantine.delete` | no (reserved) | | |
 | `trusted.list`, `trusted.add`, `trusted.remove` | no (reserved) | | |
 | anything else | | | `{"ok":false,"error":"unknown_op"}` |
 
 Events (`type` = `event`, service to client) are reserved for scan progress and alerts.
+
+The service answers one request at a time; a scan holds the channel until its answer is sent
+(at most the worker's time limit plus waiting for a ready worker). It closes a connection that
+sends nothing for 5 seconds.
+
+**The service's data (S3, S4).** At start `mie-service` reads `data/` next to itself (or
+`--data DIR`): `scoring.json`, `reputation.json` and `rules/`. It starts only if these bytes are
+exactly the files pinned into the build (`mie/data_pins.hpp`; nothing missing, nothing changed,
+no further rule file). Otherwise it exits with code 7 before it listens. Exit codes of
+`mie-service`: 0 stopped, 2 usage or channel error, 3 already running, 5 channel name held by
+another account, 7 the data is not this release's, 8 its own folder cannot be found.
+
+**`mie scan PATH`.** A file, or a folder walked recursively by the command line (links are not
+followed; each non-folder entry is sent to the service, which reports links and special files as
+not scanned). One line per file: the verdict (with the score) or `NOT FULLY SCANNED: reason` or
+`NOT SCANNED: reason`, then the path; with `--json` one object per line, `{"path", "label",
+"result"}`. Exit code: 2 if any file is MALICIOUS; else 3 if any file was not fully scanned, not
+scanned or could not be asked about; else 1 if any is SUSPICIOUS; else 0 (design D-9). A usage
+error of `scan` exits 3, never 2. When the service could not be asked about any file: 4, 5 or 6 as for the
+other operations.
 
 When the channel's name is held by another account (C++: `ListenStatus::HeldByOtherAccount`,
 `ConnectStatus::HeldByOtherAccount`), no program treats that as "running" or as plain "not
