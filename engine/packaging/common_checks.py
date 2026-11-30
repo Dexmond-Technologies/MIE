@@ -77,39 +77,40 @@ FORBIDDEN_KEY_OR_SIG_SUFFIXES = {
     ".gpg",
 }
 
-FORBIDDEN_PROGRAM_PREFIXES = (
-    "mie-worker-testhooks",
-    "mie-worker-run",
-    "mie-sandbox-",
-    "mie-probe",
-    "mie-pe-probe",
-    "mie-signature-probe",
-    "mie-archive-probe",
-    "mie-pe-analysis-probe",
-    "mie-scoring-check",
-    "mie-parity-run",
-    "mie_tests",
-    "fuzz_",
-)
+# The ONLY programs a package may contain (reviewer r-01, MV-2): an allowlist, so a test program
+# added later (e.g. mie-wvt-rights-probe, which changes a certificate store) can never slip through
+# a list of forbidden names. Libraries and data files are not programs.
+ALLOWED_PROGRAMS = ("mie-service", "mie", "mie-worker", "mie-ui")
 
 
-def is_forbidden_program_name(filename: str) -> bool:
-    low = filename.lower()
-    stem = low[:-4] if low.endswith(".exe") else low
-    for prefix in FORBIDDEN_PROGRAM_PREFIXES:
-        if prefix.endswith("-") or prefix.endswith("_"):
-            if low.startswith(prefix) or stem.startswith(prefix):
-                return True
-        else:
-            if stem == prefix or low == prefix:
-                return True
-    return False
+def is_program(path: Path) -> bool:
+    """A Windows .exe, or on Linux an ELF file or a file with an execute bit, that is not a shared
+    library (*.so, *.so.N)."""
+    name = path.name.lower()
+    if not path.is_file() or path.is_symlink():
+        return False
+    if name.endswith(".exe"):
+        return True
+    if name.endswith((".dll", ".pdb", ".so")) or ".so." in name:  # libraries and debug files
+        return False
+    try:
+        with open(path, "rb") as f:
+            elf = f.read(4) == b"\x7fELF"
+    except OSError:
+        elf = False
+    return elf or bool(path.stat().st_mode & 0o111)
+
+
+def is_allowed_program(path: Path) -> bool:
+    name = path.name.lower()
+    stem = name[:-4] if name.endswith(".exe") else name
+    return stem in ALLOWED_PROGRAMS
 
 
 def check_worker_and_no_forbidden_programs(
     tree_dir: Path, exe_suffix: str, require_worker: bool = True
 ) -> tuple[bool, str]:
-    """Verify `mie-worker` exists (when required) and no test/sandbox/probe program exists."""
+    """Verify `mie-worker` exists (when required) and every program in the tree is on the allowlist."""
     errors: list[str] = []
     worker_name = f"mie-worker{exe_suffix}"
     if require_worker:
@@ -117,20 +118,20 @@ def check_worker_and_no_forbidden_programs(
         if not worker_path.is_file() or worker_path.stat().st_size == 0:
             errors.append(f"missing or empty {worker_name} in {tree_dir}")
 
-    forbidden_found: list[str] = []
+    unexpected: list[str] = []
     if tree_dir.is_dir():
         for p in sorted(tree_dir.rglob("*")):
-            if is_forbidden_program_name(p.name):
-                forbidden_found.append(p.relative_to(tree_dir).as_posix())
-    if forbidden_found:
-        errors.append(f"forbidden test programs found in {tree_dir}: {forbidden_found}")
+            if is_program(p) and not is_allowed_program(p):
+                unexpected.append(p.relative_to(tree_dir).as_posix())
+    if unexpected:
+        errors.append(f"programs outside the allowlist {list(ALLOWED_PROGRAMS)} found in {tree_dir}: {unexpected}")
 
     if errors:
         return False, "; ".join(errors)
     return (
         True,
         f"{worker_name if require_worker else 'tree'} verified in {tree_dir.name}; "
-        "zero forbidden test/sandbox programs present",
+        f"every program is one of {list(ALLOWED_PROGRAMS)}",
     )
 
 

@@ -589,6 +589,8 @@ def check_windows_worker_acl_and_forbidden(
             "mie-worker-testhooks.exe",
             "mie-worker-run.exe",
             "mie-sandbox-testchild.exe",
+            "mie-wvt-rights-probe.exe",
+            "anything-else.exe",
         ):
             bad_file = tp / bad_name
             bad_file.write_bytes(b"MZ")

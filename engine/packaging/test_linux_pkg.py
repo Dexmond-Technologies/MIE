@@ -408,7 +408,8 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
     with tempfile.TemporaryDirectory(prefix="mie-forbid-selftest-") as tmp_forbid:
         tp = Path(tmp_forbid)
         (tp / "mie-worker").write_bytes(b"\x7fELF")
-        for bad_name in ("mie-worker-testhooks", "mie-worker-run", "mie-sandbox-testchild"):
+        for bad_name in ("mie-worker-testhooks", "mie-worker-run", "mie-sandbox-testchild", "mie-wvt-rights-probe",
+                         "anything-else"):
             bf = tp / bad_name
             bf.write_bytes(b"\x7fELF")
             det_ok, _ = check_worker_and_no_forbidden_programs(tp, "")
