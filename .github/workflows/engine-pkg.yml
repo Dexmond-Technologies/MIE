@@ -168,8 +168,14 @@ jobs:
               apt-get install -y -qq --no-install-recommends \
                 build-essential g++-14 cmake ninja-build pkg-config curl zip unzip tar git \
                 ca-certificates python3 dpkg-dev binutils perl
-              # GCC 14, the compiler of the nightly and of engine.yml's build-gcc14 job, with -Werror
+              # GCC 14, the compiler of the nightly and of the build-gcc14 job in engine.yml, with -Werror
               # kept: no warning is silenced (reviewer r-01, MV-1)
+              # This script is in single quotes: no single quote may appear in it, not even in a
+              # comment, or what follows it runs on the runner instead of in the container.
+              # Guard 1 (next line): stops the job if WORKSPACE is unset; docker run -e sets it only
+              # in the container. Guard 2 (last line of this script): stops the job unless /.dockerenv
+              # exists, as it does in a Docker container.
+              : "${WORKSPACE:?the build must run inside the Ubuntu 24.04 container}" && echo "IN-CONTAINER-START"
               export CC=gcc-14 CXX=g++-14
               g++-14 --version | head -1
               git config --global --add safe.directory "*"
@@ -177,6 +183,7 @@ jobs:
               python3 engine/packaging/stage.py
               python3 engine/packaging/build_linux_packages.py
               chown -R "$HOST_UID:$HOST_GID" "$WORKSPACE/build-pkg" "$WORKSPACE/.vcpkg" "$WORKSPACE/.vcpkg-cache"
+              test -f /.dockerenv && echo "IN-CONTAINER-END"
             '
           python - <<'PY'
           import json, os
