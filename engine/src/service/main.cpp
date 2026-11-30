@@ -15,6 +15,7 @@
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -30,6 +31,7 @@
 
 #include "mie/channel/transport.hpp"
 #include "mie/data_pins.hpp"
+#include "mie/quarantine.hpp"
 #include "mie/result.hpp"
 #include "mie/version.hpp"
 #include "mie/worker.hpp"
@@ -181,8 +183,23 @@ json status_body(const ScanEngine& engine) {
 
 // The path of a scan request: {"path": text}, nothing else; UTF-8; absolute. False with an
 // error code for the answer.
-bool requested_path(const json& body, fs::path& out, std::string& error_code) {
-    if (!body.is_object() || body.size() != 1 || !body.contains("path") || !body["path"].is_string()) {
+// True if `body` is an object whose keys are all in `allowed` and include every one of `required`.
+bool body_keys(const json& body, std::initializer_list<const char*> allowed, std::initializer_list<const char*> required) {
+    if (!body.is_object()) return false;
+    for (auto it = body.begin(); it != body.end(); ++it) {
+        bool known = false;
+        for (const char* key : allowed) known = known || it.key() == key;
+        if (!known) return false;
+    }
+    for (const char* key : required) {
+        if (!body.contains(key)) return false;
+    }
+    return true;
+}
+
+// The "path" field: UTF-8 text, not empty, no NUL, absolute. False with an error code.
+bool path_field(const json& body, fs::path& out, std::string& error_code) {
+    if (!body.contains("path") || !body["path"].is_string()) {
         error_code = "bad_request";
         return false;
     }
@@ -204,9 +221,99 @@ bool requested_path(const json& body, fs::path& out, std::string& error_code) {
     return true;
 }
 
+bool requested_path(const json& body, fs::path& out, std::string& error_code) {
+    if (!body_keys(body, {"path"}, {"path"})) {
+        error_code = "bad_request";
+        return false;
+    }
+    return path_field(body, out, error_code);
+}
+
+json item_json(const mie::quarantine::Item& item) {
+    return json{{"id", item.id},
+                {"original_path", item.original_path},
+                {"sha256", item.sha256},
+                {"size", item.size},
+                {"quarantined_at", item.quarantined_at},
+                {"verdict", item.verdict},
+                {"score", item.score},
+                {"removal", item.removal},
+                {"damaged", item.damaged},
+                {"damage", item.damage}};
+}
+
+// The quarantine store, opened at the first quarantine request (a problem with the folder does
+// not stop scanning). Nothing is ever quarantined without a request that says "confirm": true.
+struct Quarantine {
+    std::unique_ptr<mie::quarantine::Store> store;
+    std::string why_not;
+    fs::path chosen;  // --quarantine DIR; empty: the user's default folder
+
+    mie::quarantine::Store* get() {
+        if (!store) {
+            std::string error;
+            const fs::path directory = chosen.empty() ? mie::quarantine::default_directory(error) : chosen;
+            store = directory.empty() ? nullptr : mie::quarantine::Store::open(directory, error);
+            why_not = store ? std::string() : mie::worker::printable(error);
+        }
+        return store.get();
+    }
+};
+
+json quarantine_answer(const std::string& op, const json& body, Quarantine& quarantine) {
+    using mie::quarantine::valid_id;
+    const auto refused = [](const std::string& code, const std::string& detail = {}) {
+        json answer{{"ok", false}, {"error", code}};
+        if (!detail.empty()) answer["detail"] = mie::worker::printable(detail, 600);
+        return answer;
+    };
+    const bool confirmed = body.is_object() && body.contains("confirm") && body["confirm"].is_boolean() &&
+                           body["confirm"].get<bool>();
+    if (op == "quarantine.list") {
+        if (!body_keys(body, {}, {})) return refused("bad_request");
+    } else if (op == "quarantine.add") {
+        if (!body_keys(body, {"path", "sha256", "confirm", "verdict", "score"}, {"path", "sha256", "confirm"}) ||
+            !body["sha256"].is_string() || (body.contains("verdict") && !body["verdict"].is_string()) ||
+            (body.contains("score") && !body["score"].is_number_integer())) {
+            return refused("bad_request");
+        }
+    } else if (!body_keys(body, {"id", "confirm"}, {"id", "confirm"}) || !body["id"].is_string()) {
+        return refused("bad_request");
+    }
+    if (op != "quarantine.list" && !confirmed) return refused("confirmation_required");
+    mie::quarantine::Store* store = quarantine.get();
+    if (store == nullptr) return refused("quarantine_unavailable", quarantine.why_not);
+    std::string error;
+    if (op == "quarantine.list") {
+        json items = json::array();
+        for (const mie::quarantine::Item& item : store->list()) items.push_back(item_json(item));
+        return json{{"ok", true}, {"items", items}};
+    }
+    if (op == "quarantine.add") {
+        fs::path path;
+        std::string code;
+        if (!path_field(body, path, code)) return refused(code);
+        mie::quarantine::Item item;
+        if (!store->add(path, body["sha256"].get<std::string>(), body.value("verdict", std::string()), body.value("score", 0),
+                        item, error)) {
+            return refused("refused", error);
+        }
+        return json{{"ok", true}, {"item", item_json(item)}};
+    }
+    const std::string id = body["id"].get<std::string>();
+    if (!valid_id(id)) return refused("bad_id");
+    if (op == "quarantine.restore") {
+        fs::path restored;
+        if (!store->restore(id, restored, error)) return refused("refused", error);
+        return json{{"ok", true}, {"restored_to", utf8_of(restored)}};
+    }
+    if (!store->remove(id, error)) return refused("refused", error);
+    return json{{"ok", true}};
+}
+
 // Handles one client until it closes, sends something invalid, waits too long, or asks for
 // shutdown. One request at a time: a scan holds the channel until its answer is sent.
-void serve(mie::channel::Connection& connection, ScanEngine& engine) {
+void serve(mie::channel::Connection& connection, ScanEngine& engine, Quarantine& quarantine) {
     using mie::channel::Message;
     using mie::channel::MessageType;
     for (;;) {
@@ -264,6 +371,9 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine) {
                                                        {"attempts", outcome.attempts}}}};
                 scanned = true;
             }
+        } else if (request.op == "quarantine.list" || request.op == "quarantine.add" ||
+                   request.op == "quarantine.restore" || request.op == "quarantine.delete") {
+            response.body = quarantine_answer(request.op, request.body, quarantine);
         } else {
             response.body = json{{"ok", false}, {"error", "unknown_op"}};
         }
@@ -297,11 +407,13 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine) {
 }
 
 void usage() {
-    std::fputs("usage: mie-service [--endpoint NAME] [--data DIR]\n"
+    std::fputs("usage: mie-service [--endpoint NAME] [--data DIR] [--quarantine DIR]\n"
                "  NAME: socket path (Linux, macOS) or full pipe name (Windows).\n"
                "  Without --endpoint the current user's default endpoint is used.\n"
                "  DIR: the release's data folder (default: data next to this program). Its files must\n"
                "  be exactly the ones this build was made with, or the service does not start.\n"
+               "  --quarantine DIR: the quarantine folder (default: the user's own, see INTERFACES.md); it\n"
+               "  must be owner-only and not a link, as the default one.\n"
                "exit codes: 0 stopped, 2 usage or channel error, 3 already running, 5 another account\n"
                "            holds MIE's channel name, 7 the data is not this release's, 8 the program's\n"
                "            own folder cannot be found\n",
@@ -313,12 +425,15 @@ void usage() {
 int main(int argc, char** argv) {
     std::string endpoint_name;
     fs::path data_dir;
+    fs::path quarantine_dir;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--endpoint" && i + 1 < argc) {
             endpoint_name = argv[++i];
         } else if (arg == "--data" && i + 1 < argc) {
             data_dir = fs::path(argv[++i]);
+        } else if (arg == "--quarantine" && i + 1 < argc) {
+            quarantine_dir = fs::absolute(fs::path(argv[++i]));
         } else if (arg == "--version") {
             std::printf("mie-service %s\n", mie::kEngineVersion);
             return 0;
@@ -375,6 +490,8 @@ int main(int argc, char** argv) {
     // loop (advance) so that ping and status are answered at once. If no worker can be made
     // ready, the service still runs and says why (status, and every scan request).
     ScanEngine engine;
+    Quarantine quarantine;
+    quarantine.chosen = quarantine_dir;
     mie::worker::HostOptions host_options;
 #ifdef _WIN32
     host_options.worker_program = program_dir / "mie-worker.exe";
@@ -401,7 +518,7 @@ int main(int argc, char** argv) {
             advance(engine);
             continue;
         }
-        serve(*connection, engine);
+        serve(*connection, engine, quarantine);
     }
     engine.host->shutdown();
     std::puts("mie-service: stopped");

@@ -259,11 +259,22 @@ target_include_directories(mie_channel PUBLIC include)
 target_link_libraries(mie_channel PUBLIC nlohmann_json::nlohmann_json)
 
 # ---- programs ----------------------------------------------------------------------
+# ---- quarantine (S6): the service's store; owner-only, never through a link --------------
+add_library(mie_quarantine STATIC src/quarantine_store/store.cpp)
+if(WIN32)
+  target_sources(mie_quarantine PRIVATE src/quarantine_store/platform_win.cpp)
+  target_link_libraries(mie_quarantine PRIVATE advapi32 bcrypt)
+else()
+  target_sources(mie_quarantine PRIVATE src/quarantine_store/platform_posix.cpp)
+endif()
+target_include_directories(mie_quarantine PUBLIC include)
+target_link_libraries(mie_quarantine PUBLIC mie_core PRIVATE nlohmann_json::nlohmann_json)
+
 if(MIE_WITH_RULES)
   # The service scans through confined workers (worker host), so it exists only with the rules
   # engine; every release and every CI test build has it. It finds mie-worker next to itself.
   add_executable(mie-service src/service/main.cpp)
-  target_link_libraries(mie-service PRIVATE mie_worker_host mie_channel mie_core Threads::Threads)
+  target_link_libraries(mie-service PRIVATE mie_worker_host mie_quarantine mie_channel mie_core Threads::Threads)
   add_dependencies(mie-service mie-worker)
 endif()
 
@@ -358,6 +369,10 @@ if(MIE_BUILD_TESTS)
   set_tests_properties(unit io_cases parity_primitives scoring_vectors PROPERTIES TIMEOUT 300)
   if(MIE_WITH_RULES)
     set_tests_properties(service_smoke PROPERTIES TIMEOUT 300)
+    add_test(NAME quarantine_cases
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/quarantine_cases.py
+                     $<TARGET_FILE:mie-service> $<TARGET_FILE:mie> ${MIE_REPO_ROOT})
+    set_tests_properties(quarantine_cases PROPERTIES TIMEOUT 900)
   endif()
   add_test(NAME strings_parity
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/strings_parity.py

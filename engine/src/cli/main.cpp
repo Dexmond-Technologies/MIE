@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -34,6 +35,8 @@ constexpr int kScanTimeoutMs = 300000;  // a worker's 60 s limit plus waiting fo
 void usage() {
     std::fputs("usage: mie [--endpoint NAME] ping|status|shutdown\n"
                "       mie [--endpoint NAME] [--json] scan PATH\n"
+               "       mie [--endpoint NAME] [--json] quarantine list\n"
+               "       mie [--endpoint NAME] [--yes] quarantine add PATH | restore ID | delete ID\n"
                "       mie version\n"
                "PATH: a file, or a folder (scanned with everything below it; links are not followed\n"
                "      and are reported as not scanned).\n"
@@ -42,7 +45,12 @@ void usage() {
                "            6 another account holds MIE's channel name\n"
                "exit codes, scan: 0 everything CLEAN, 1 something SUSPICIOUS, 2 something MALICIOUS,\n"
                "            3 something not fully scanned or not scanned, or a usage error,\n"
-               "            4, 5 and 6 as above when no file could be asked about\n",
+               "            4, 5 and 6 as above when no file could be asked about\n"
+               "quarantine: nothing is moved, restored or deleted without your \"yes\" (asked on the\n"
+               "            terminal; --yes gives it in advance). add scans the file first and moves it only if\n"
+               "            it is still the file that was scanned. restore never marks a file as trusted.\n"
+               "exit codes, quarantine: 0 done, 1 the service refused (the reason is shown), 2 usage,\n"
+               "            4, 5 and 6 as above, 8 not confirmed (nothing was changed)\n",
                stderr);
 }
 
@@ -86,6 +94,33 @@ fs::path path_of_utf8(const std::string& text) {
 std::string utf8_of(const fs::path& path) {
     const std::u8string text = path.u8string();
     return std::string(text.begin(), text.end());
+}
+
+// Text from the service (file names, archive member names, reasons) made safe for a terminal:
+// control characters (C0, DEL, and C1 as UTF-8) are shown as \xNN / \u00NN, never sent raw,
+// so a crafted file name cannot inject terminal escape sequences.
+std::string safe(std::string_view text) {
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c < 0x20 || c == 0x7F) {
+            out += "\\x";
+            out += digits[c >> 4];
+            out += digits[c & 15];
+        } else if (c == 0xC2 && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) >= 0x80 &&
+                   static_cast<unsigned char>(text[i + 1]) <= 0x9F) {
+            const auto next = static_cast<unsigned char>(text[i + 1]);
+            out += "\\u00";
+            out += digits[next >> 4];
+            out += digits[next & 15];
+            ++i;
+        } else {
+            out += static_cast<char>(c);
+        }
+    }
+    return out;
 }
 
 // True if `text` is well-formed UTF-8 (the channel carries JSON, which must be).
@@ -207,7 +242,7 @@ void scan_one(Client& client, const fs::path& path, bool as_json, Tally& tally) 
                                     .dump(-1, ' ', true, json::error_handler_t::replace)
                                     .c_str());
         } else {
-            std::printf("%s\t%s\n", label.c_str(), json(text).dump(-1, ' ', false, json::error_handler_t::replace).c_str());
+            std::printf("%s\t%s\n", safe(label).c_str(), json(text).dump(-1, ' ', true, json::error_handler_t::replace).c_str());
         }
     };
     if (!is_utf8(text)) {
@@ -257,6 +292,118 @@ void scan_one(Client& client, const fs::path& path, bool as_json, Tally& tally) 
         label = "UNKNOWN VERDICT: " + verdict;
     }
     report(label, result);
+}
+
+// Asks for "yes" on the terminal (or takes --yes). False: not confirmed.
+bool confirmed(const std::string& question, bool yes_given) {
+    if (yes_given) {
+        return true;
+    }
+    std::fprintf(stderr, "%s\nType yes to go ahead: ", question.c_str());
+    std::fflush(stderr);
+    char line[64] = {};
+    if (std::fgets(line, sizeof line, stdin) == nullptr) {
+        return false;
+    }
+    std::string answer(line);
+    while (!answer.empty() && (answer.back() == '\n' || answer.back() == '\r')) answer.pop_back();
+    return answer == "yes";
+}
+
+int quarantine(Client& client, const std::vector<std::string>& operands, bool as_json, bool yes_given) {
+    const std::string& sub = operands.empty() ? std::string() : operands[0];
+    json answer;
+    const auto asked = [&](const std::string& op, const json& body) {
+        if (!client.ask(op, body, kScanTimeoutMs, answer)) {
+            std::fprintf(stderr, "mie: %s\n", client.failure.c_str());
+            return client.failure_exit;
+        }
+        if (!answer.is_object() || answer.value("ok", false) != true) {
+            const std::string code = answer.is_object() ? answer.value("error", std::string("?")) : "?";
+            const std::string detail =
+                answer.is_object() && answer.contains("detail") && answer["detail"].is_string()
+                    ? ": " + answer["detail"].get<std::string>()
+                    : std::string();
+            std::fprintf(stderr, "mie: the service refused: %s%s\n", safe(code).c_str(), safe(detail).c_str());
+            return 1;
+        }
+        return 0;
+    };
+    if (sub == "list" && operands.size() == 1) {
+        const int code = asked("quarantine.list", json::object());
+        if (code != 0) return code;
+        for (const json& item : answer["items"]) {
+            if (as_json) {
+                std::printf("%s\n", item.dump(-1, ' ', true, json::error_handler_t::replace).c_str());
+            } else if (item.value("damaged", false)) {
+                std::printf("%s\tDAMAGED: %s\n", safe(item.value("id", std::string())).c_str(),
+                            safe(item.value("damage", std::string())).c_str());
+            } else {
+                std::printf("%s\t%s\t%s\t%s\n", safe(item.value("id", std::string())).c_str(),
+                            safe(item.value("quarantined_at", std::string())).c_str(),
+                            safe(item.value("verdict", std::string())).c_str(),
+                            json(item.value("original_path", std::string())).dump(-1, ' ', true,
+                                                                                  json::error_handler_t::replace).c_str());
+            }
+        }
+        return 0;
+    }
+    if (sub == "add" && operands.size() == 2) {
+        std::error_code ec;
+        const fs::path target = fs::absolute(path_of_utf8(operands[1]), ec);
+        if (ec) {
+            std::fprintf(stderr, "mie: %s\n", ec.message().c_str());
+            return 2;
+        }
+        const std::string text = utf8_of(target);
+        // Scanned first: the service moves it only if its bytes still have this SHA-256.
+        const int code = asked("scan", json{{"path", text}});
+        if (code != 0) return code;
+        const json result = answer["result"];
+        const std::string sha256 = result.value("hashes", json::object()).value("sha256", std::string());
+        if (result.value("state", std::string()) == "not_scanned" || sha256.empty()) {
+            std::fprintf(stderr, "mie: it could not be scanned (%s), so it is not quarantined\n",
+                         safe(result.value("reason", std::string())).c_str());
+            return 1;
+        }
+        const std::string verdict = result.value("verdict", std::string());
+        const int score = result.value("score", 0);
+        // The service closes a connection that stays idle while the user reads the question: start
+        // a new one afterwards (a Unix socket would otherwise accept the request and then give EOF).
+        client.connection.reset();
+        if (!confirmed("Move " + safe(text) + " into quarantine? Its scan says: " +
+                           safe(verdict.empty() ? result.value("state", std::string()) : verdict) + " (" +
+                           std::to_string(score) + ").",
+                       yes_given)) {
+            std::fputs("mie: not confirmed; nothing was changed\n", stderr);
+            return 8;
+        }
+        const int added = asked("quarantine.add", json{{"path", text}, {"sha256", sha256}, {"confirm", true},
+                                                       {"verdict", verdict}, {"score", score}});
+        if (added != 0) return added;
+        std::printf("quarantined as %s\n", safe(answer["item"].value("id", std::string())).c_str());
+        return 0;
+    }
+    if ((sub == "restore" || sub == "delete") && operands.size() == 2) {
+        const std::string& id = operands[1];
+        const std::string question = sub == "restore"
+                                         ? "Restore quarantine item " + safe(id) + " to where it was? (It is NOT marked as trusted.)"
+                                         : "Delete quarantine item " + safe(id) + " for good?";
+        if (!confirmed(question, yes_given)) {
+            std::fputs("mie: not confirmed; nothing was changed\n", stderr);
+            return 8;
+        }
+        const int code = asked("quarantine." + sub, json{{"id", id}, {"confirm", true}});
+        if (code != 0) return code;
+        if (sub == "restore") {
+            std::printf("restored to %s\n", safe(answer.value("restored_to", std::string())).c_str());
+        } else {
+            std::puts("deleted");
+        }
+        return 0;
+    }
+    usage();
+    return 2;
 }
 
 int scan(Client& client, const std::string& target_text, bool as_json) {
@@ -316,17 +463,23 @@ int main(int argc, char** argv) {
     std::string endpoint_name;
     std::string op;
     std::string scan_path;
+    std::vector<std::string> operands;  // after "quarantine"
     bool as_json = false;
+    bool yes_given = false;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (arg == "--endpoint" && i + 1 < args.size()) {
             endpoint_name = args[++i];
         } else if (arg == "--json") {
             as_json = true;
+        } else if (arg == "--yes") {
+            yes_given = true;
         } else if (op.empty() && !arg.empty() && arg[0] != '-') {
             op = arg;
         } else if (op == "scan" && scan_path.empty() && !arg.empty()) {
             scan_path = arg;
+        } else if (op == "quarantine" && operands.size() < 2 && !arg.empty()) {
+            operands.push_back(arg);
         } else {
             usage();
             return op == "scan" ? 3 : 2;
@@ -337,7 +490,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     const bool simple = op == "ping" || op == "status" || op == "shutdown";
-    if (!(simple && !as_json) && !(op == "scan" && !scan_path.empty())) {
+    if (!(simple && !as_json && !yes_given) && !(op == "scan" && !scan_path.empty() && !yes_given) &&
+        !(op == "quarantine" && !operands.empty())) {
         usage();
         return op == "scan" ? 3 : 2;
     }
@@ -354,6 +508,9 @@ int main(int argc, char** argv) {
     }
     if (op == "scan") {
         return scan(client, scan_path, as_json);
+    }
+    if (op == "quarantine") {
+        return quarantine(client, operands, as_json, yes_given);
     }
 
     json answer;
