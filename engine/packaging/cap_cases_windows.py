@@ -8,7 +8,8 @@ a temporary folder; the originals are only read. Nothing leaves the machine. The
 the shipped data: the pinned root store and the unchanged trusted-publisher list.
 
 Cases (each PASS, FAIL or NOT RUN; NOT RUN is never a pass):
-  P-11a  up to 50 files: the installed worker's cap equals the in-process baseline's for every file
+  P-11a  up to 50 files: the installed worker's cap equals the in-process baseline's for every file,
+         and at least one file is capped (else NOT SHOWN, never PASS: reviewer's P-11a-C1)
          (mie-signature-probe "shipped", empty path, same commit, built after the installer and never
          packaged); per file the worker's wall time and peak memory are printed
   P-11b  an unsigned program (the installed, unsigned mie.exe) gets no cap
@@ -140,6 +141,11 @@ def run_cap_cases(mie_exe: Path, probe_exe: Path | None, repo: Path, roots_sha25
                 differ.append(name)
         if not signed or not baseline:
             out.append(("P-11a", "NOT RUN", f"signed programs found {len(signed)}, baseline answers {len(baseline)}"))
+        elif not capped_names and not differ:
+            # P-11a-C1: worker and baseline are the same code; if neither caps anything (for
+            # example an empty digest field), equality proves nothing. Never a PASS.
+            out.append(("P-11a", "NOT SHOWN", f"no file was capped on this image ({len(worker)} signed files, "
+                                              f"worker and baseline agree on no cap)"))
         else:
             out.append(("P-11a", "PASS" if not differ else "FAIL",
                         f"{len(worker)} files; worker equals baseline on all but {differ}; capped {len(capped_names)}"))

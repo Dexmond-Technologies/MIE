@@ -47,7 +47,7 @@ results: list[tuple[str, str, str]] = []
 
 
 def record(case_id: str, status: str, detail: str) -> None:
-    assert status in ("PASS", "FAIL", "NOT RUN")
+    assert status in ("PASS", "FAIL", "NOT RUN", "NOT SHOWN")
     print(f"{status}  {case_id}: {detail}", flush=True)
     results.append((case_id, status, detail))
 
@@ -1021,7 +1021,7 @@ def main() -> int:
 
     failed = [cid for cid, st, _ in results if st == "FAIL"]
     passed = [cid for cid, st, _ in results if st == "PASS"]
-    not_run = [cid for cid, st, _ in results if st == "NOT RUN"]
+    not_run = [cid for cid, st, _ in results if st in ("NOT RUN", "NOT SHOWN")]
     print(
         f"\nSUMMARY (Windows): {len(passed) + len(failed)} ran, "
         f"{len(passed)} passed, {len(failed)} failed, {len(not_run)} not run",
