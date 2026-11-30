@@ -4,7 +4,9 @@
 // and no error; the next call reads on (TarFile.next 2771-2782), so the member after it is scanned.
 // With the shipped profile (tar_bad_header_ends_silently = false) the bad header is also a reason,
 // naming the header that was bad (the pax header at offset 0), and the member is still scanned.
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <cstdio>
 #include <span>
 #include <string>
@@ -149,31 +151,34 @@ std::uint64_t memusage_at_limit(const Bytes& head, const char* path) {
     return usage;
 }
 
-void put32(Bytes& out, std::uint32_t value) {
-    for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+// Every buffer here is made at its final size and written by index (GCC 15 reports a false
+// -Wstringop-overflow for push_back after a one-element initializer list: run 46335126562).
+void store32(Bytes& out, std::size_t at, std::uint32_t value) {
+    for (std::size_t i = 0; i < 4; ++i) out[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
 }
 
-// A .xz stream header (CRC32 check) and a first block header with the given filter flags bytes.
+// A .xz stream header (CRC32 check) and a first block header with the given filter flags bytes,
+// then 16 zero bytes for the start of the compressed data.
 Bytes xz_head(const Bytes& filters, std::uint8_t filter_count) {
-    Bytes out = {0xFD, '7', 'z', 'X', 'Z', 0x00, 0x00, 0x01};
-    put32(out, lzma_crc32(out.data() + 6, 2, 0));
-    Bytes block = {0x00, static_cast<std::uint8_t>(filter_count - 1)};
-    block.insert(block.end(), filters.begin(), filters.end());
-    while ((block.size() + 4) % 4 != 0) block.push_back(0);
-    block[0] = static_cast<std::uint8_t>((block.size() + 4) / 4 - 1);
-    put32(block, lzma_crc32(block.data(), block.size(), 0));
-    out.insert(out.end(), block.begin(), block.end());
-    out.resize(out.size() + 16, 0);  // the start of the compressed data
+    const std::size_t padded = (2 + filters.size() + 3) / 4 * 4;  // the block header before its CRC32
+    Bytes out(12 + padded + 4 + 16, 0);
+    const std::uint8_t stream_header[8] = {0xFD, '7', 'z', 'X', 'Z', 0x00, 0x00, 0x01};
+    std::copy(std::begin(stream_header), std::end(stream_header), out.begin());
+    store32(out, 8, lzma_crc32(out.data() + 6, 2, 0));
+    out[12] = static_cast<std::uint8_t>((padded + 4) / 4 - 1);
+    out[13] = static_cast<std::uint8_t>(filter_count - 1);
+    std::copy(filters.begin(), filters.end(), out.begin() + 14);
+    store32(out, 12 + padded, lzma_crc32(out.data() + 12, padded, 0));
     return out;
 }
 
 }  // namespace
 
 TEST_CASE("lzma: the decoder's allowance covers liblzma's own state at a 256 MiB dictionary") {
-    Bytes alone = {0x5D};
-    put32(alone, static_cast<std::uint32_t>(kLimit));
-    alone.insert(alone.end(), 8, 0xFF);  // uncompressed size unknown
-    alone.resize(alone.size() + 16, 0);
+    Bytes alone(13 + 16, 0);
+    alone[0] = 0x5D;
+    store32(alone, 1, static_cast<std::uint32_t>(kLimit));
+    std::fill(alone.begin() + 5, alone.begin() + 13, std::uint8_t{0xFF});  // uncompressed size unknown
     const std::uint64_t over_alone = memusage_at_limit(alone, ".lzma") - kLimit;
     const std::uint64_t over_xz = memusage_at_limit(xz_head({0x21, 0x01, 32}, 1), ".xz LZMA2") - kLimit;
     const std::uint64_t over_bcj = memusage_at_limit(xz_head({0x04, 0x00, 0x21, 0x01, 32}, 2), ".xz BCJ x86 + LZMA2") - kLimit;
