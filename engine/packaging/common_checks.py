@@ -40,6 +40,25 @@ APPROVED_DATA_SHA256 = {
     "trust/authenticode_roots.pem": APPROVED_ROOTS_SHA256,
 }
 
+def own_files_line(scan_lines: list[dict]) -> tuple[bool, str]:
+    """The reviewer's line for MIE's own files (gates file §21.1, A-2's flag line): never MALICIOUS,
+    never MEDIUM or above. Every LOW (and every file not fully scanned) is listed with its findings.
+    `scan_lines` are `mie --json scan` lines."""
+    too_high, listed = [], []
+    for line in scan_lines:
+        result = line.get("result") or {}
+        score = result.get("score") or 0
+        verdict = str(result.get("verdict") or "")
+        categories = sorted({f.get("category") for f in result.get("findings", [])})
+        entry = f"{line.get('path')}: {line.get('label')} {categories}"
+        if verdict.startswith("MALICIOUS") or score >= 30:
+            too_high.append(entry)
+        elif score > 0 or result.get("state") != "scanned":
+            listed.append(entry)
+    ok = bool(scan_lines) and not too_high
+    return ok, (f"{len(scan_lines)} files; MEDIUM or above: {too_high}; LOW or not fully scanned (listed): {listed}")
+
+
 EXPECTED_FIXED_SENTENCES = {
     "what_it_does": (
         "Dexmond MIE checks files and reports what it finds. "

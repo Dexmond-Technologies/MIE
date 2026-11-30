@@ -445,5 +445,10 @@ if(MIE_BUILD_TESTS)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/rules_parity.py
                      $<TARGET_FILE:mie-probe> ${MIE_REPO_ROOT})
     set_tests_properties(rules_parity PROPERTIES TIMEOUT 600)
+    # D-2's self-test rewrite: the stage 1 ransom-note rule matches exactly what the fix branch's does.
+    add_test(NAME rules_equality_d2
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/rules_equality_d2.py
+                     $<TARGET_FILE:mie-probe> ${MIE_REPO_ROOT})
+    set_tests_properties(rules_equality_d2 PROPERTIES TIMEOUT 900)
   endif()
 endif()

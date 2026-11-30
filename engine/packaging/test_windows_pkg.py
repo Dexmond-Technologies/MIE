@@ -30,6 +30,7 @@ from common_checks import (
     APPROVED_REPUTATION_SHA256,
     APPROVED_ROOTS_SHA256,
     REPO_ROOT,
+    own_files_line,
     WINDOWS_INSTALLER_PROGRAMS,
     check_licenses_and_notices,
     check_wording,
@@ -517,6 +518,16 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
         svc.kill()
         svc.wait(timeout=10)
         return False, f"mie scan of a plain text file: rc={sc.returncode} out={sc.stdout!r} err={sc.stderr!r}", None
+
+    # MIE's own installed files, data included: never MALICIOUS, never MEDIUM or above (§21.1).
+    own = subprocess.run([str(mie_exe), "--json", "scan", str(install_dir)], capture_output=True, text=True,
+                         env=env, timeout=1800)
+    own_ok, own_detail = own_files_line([json.loads(x) for x in own.stdout.splitlines() if x.strip()])
+    print(f"own files ({install_dir}): {own_detail}", flush=True)
+    if not own_ok:
+        svc.kill()
+        svc.wait(timeout=10)
+        return False, f"MIE's own files: {own_detail}", None
 
     return (
         True,

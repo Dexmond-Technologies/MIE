@@ -45,7 +45,10 @@ def top_level_or(condition):
     return False
 
 
-def lint_text(name, text):
+AT_ZERO = re.compile(r'^\$\w+\s+at\s+0\b')
+
+
+def lint_text(name, text, notes=None):
     problems = []
     rules = RULE.findall(text)
     if not rules and 'rule' in text:
@@ -57,16 +60,20 @@ def lint_text(name, text):
             text_of_condition = condition.group(1).strip() if condition else ''
             if not FILE_TYPE.match(text_of_condition) or top_level_or(text_of_condition):
                 problems.append(f'{name}: rule {rule} is "critical" without a file-type condition')
+            elif AT_ZERO.match(text_of_condition) and notes is not None:
+                # A text file that begins with that string reaches critical: intended for EICAR only;
+                # any other such rule needs the reviewer's reading (gates file §21.1).
+                notes.append(f'{name}: rule {rule} reaches "critical" by a string at offset 0 (reviewer reads it)')
     return problems
 
 
-def lint_folder(folder):
+def lint_folder(folder, notes=None):
     problems, unreadable = [], []
     for name in sorted(os.listdir(folder)):
         if not name.endswith(('.yar', '.yara')):
             continue
         with open(os.path.join(folder, name), encoding='utf-8') as f:
-            found = lint_text(name, f.read())
+            found = lint_text(name, f.read(), notes)
         if found is None:
             unreadable.append(name)
         else:
@@ -100,7 +107,10 @@ def main():
     if sys.argv[1:] == ['--self-test']:
         return self_test()
     folder = sys.argv[1] if len(sys.argv) > 1 else DEFAULT
-    problems, unreadable = lint_folder(folder)
+    notes = []
+    problems, unreadable = lint_folder(folder, notes)
+    for note in notes:
+        print('NOTE  ' + note)
     for name in unreadable:
         print(f'UNREADABLE  {name}: no rule found in a file that mentions rules')
     for p in problems:

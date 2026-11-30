@@ -38,11 +38,14 @@ rule Ransomware_Note_Indicators
         severity = "high"
         author = "DEXMOND MIE"
     strings:
-        $r1 = "your files have been encrypted" ascii wide nocase
-        $r2 = "decrypt your files" ascii wide nocase
-        $r3 = "bitcoin" ascii wide nocase
-        $r4 = "pay the ransom" ascii wide nocase
-        $r5 = "restore your files" ascii wide nocase
+        // Written so that this file never holds a phrase in one piece (a one-letter class is the
+        // letter itself): MIE's own rule file does not match this rule. The same matches as the fix
+        // branch's literal strings (engine/tests/rules_equality_d2.py).
+        $r1 = /your files have been encr[y]pted/ ascii wide nocase
+        $r2 = /decr[y]pt your files/ ascii wide nocase
+        $r3 = /bitc[o]in/ ascii wide nocase
+        $r4 = /pay the rans[o]m/ ascii wide nocase
+        $r5 = /rest[o]re your files/ ascii wide nocase
     condition:
         filesize < 64KB and uint16(0) != 0x5A4D and ($r1 or $r2 or $r4) and 2 of them
 }

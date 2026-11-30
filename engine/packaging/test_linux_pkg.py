@@ -33,6 +33,7 @@ from common_checks import (
     APPROVED_REPUTATION_SHA256,
     LINUX_PACKAGE_PROGRAMS,
     PINS_PATH,
+    own_files_line,
     REPO_ROOT,
     check_licenses_and_notices,
     check_wording,
@@ -278,6 +279,15 @@ def run_normal_user_smoke(
             sc = subprocess.run([str(mie_bin), "scan", str(plain)], capture_output=True, text=True, timeout=180)
         if sc.returncode != 0 or not sc.stdout.startswith("CLEAN"):
             return False, f"mie scan of a plain text file: rc={sc.returncode} out={sc.stdout!r} err={sc.stderr!r}"
+
+        # MIE's own installed files, data included: never MALICIOUS, never MEDIUM or above (§21.1).
+        own_root = Path("/opt/dexmond-mie") if mie_bin == Path("/usr/bin/mie") else mie_bin.parent
+        own = subprocess.run([str(mie_bin), "--json", "scan", str(own_root)], capture_output=True, text=True,
+                             timeout=1800)
+        own_ok, own_detail = own_files_line([json.loads(x) for x in own.stdout.splitlines() if x.strip()])
+        print(f"own files ({own_root}): {own_detail}", flush=True)
+        if not own_ok:
+            return False, f"MIE's own files: {own_detail}"
 
         def socket_diag() -> str:
             # On failure every socket is named twice, 1 s apart (r-01).

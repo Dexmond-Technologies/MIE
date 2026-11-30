@@ -278,6 +278,21 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
                   '(inside.txt not reached)', labels_ok and 'inside.txt' not in got
                   and code == (3 if len(expected) > 1 else 0), f'(exit {code}: {got} {err[:300]})')
 
+            # MIE's own data (the staged folder): never MALICIOUS, never MEDIUM or above; every LOW is
+            # listed with its findings (reviewer's line, gates file §21.1). The installed program folder
+            # is checked by the package tests.
+            code, out, err = cli(endpoint, '--json', 'scan', data, timeout=600)
+            lines = scan_lines(out) if code in (0, 1, 2, 3) else []
+            high = [ln for ln in lines if str((ln.get('result') or {}).get('verdict', '')).startswith('MALICIOUS')
+                    or ((ln.get('result') or {}).get('score') or 0) >= 30]
+            for ln in lines:
+                r = ln.get('result') or {}
+                if (r.get('score') or 0) > 0 or r.get('state') != 'scanned':
+                    print('LISTED  own file %s: %s %s' % (ln.get('path'), ln.get('label'),
+                                                          sorted({f.get('category') for f in r.get('findings', [])})))
+            check("MIE's own data folder: no file MALICIOUS or MEDIUM and above", bool(lines) and not high,
+                  f'({len(lines)} files; too high: {[(h.get("path"), h.get("label")) for h in high]})')
+
             code, out, err = cli(endpoint, 'scan', timeout=30)
             check('mie scan without a path is a usage error with exit 3, never 2 (MALICIOUS)', code == 3,
                   f'(exit {code}: {err[:200]})')
