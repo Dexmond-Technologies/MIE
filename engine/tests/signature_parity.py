@@ -428,6 +428,9 @@ def build_cases():
     good = signed(pe, leaf, [inter])
     # D-5 (§25.2): a signed program over 32 MiB, kept apart from the named cases (its size).
     EXTRA['big_signed'] = signed(make_pe(section_bytes=33 * 1024 * 1024), leaf, [inter])
+    # D-12: 8 KiB of high-entropy bytes after the section, then the certificate table (the digest
+    # covers the 8 KiB). Kept apart from the named cases.
+    EXTRA['d12_signed'] = signed(make_pe() + d12_noise(8192), leaf, [inter])
     add('valid_sha256', good, 'valid', True)
     add('valid_sha1_digest', signed(pe, leaf, [inter], digest='sha1'), 'valid', True)
     add('valid_pe32', signed(pe32, leaf, [inter]), 'valid', True)
@@ -1024,6 +1027,80 @@ def d24_part(signed_pe, tmp, roots_path, pinned, policy_path):
     return hard
 
 
+def d12_noise(size):
+    """Fixed high-entropy bytes (a SHA-256 chain), about 8 bits per byte."""
+    out, block = bytearray(), b'MIE D-12 test'
+    while len(out) < size:
+        block = hashlib.sha256(block).digest()
+        out += block
+    return bytes(out[:size])
+
+
+def d12_part(signed_pe, tmp, roots_path, pinned, policy_path):
+    """D-12 (design N-1): the certificate table is left out of the overlay entropy only when the
+    signature over it was verified. Files: `signed` (8 KiB of high-entropy bytes after the section,
+    then a test-signed table) and `tampered` (one of those bytes changed after signing: the table
+    still LOOKS valid, the signature no longer verifies). The size in overlay_high_entropy's text is
+    the measured overlay:
+      stage 1                 signed 8192 (cut; Linux REQUIRED, Windows printed: WinVerifyTrust
+                              does not know the test root, so no cut there); tampered = whole overlay
+      stage 1 with D-12 off   tampered 8192 (the reference's "looks valid" cut: the gap D-12 closes)
+      parity                  no overlay finding (D-14 off)."""
+    hard = []
+    print('--- D-12: certificate bytes left out of the overlay entropy only when verified ---')
+    if not PARITY_RUN or signed_pe is None:
+        print('NOT RUN  D-12: mie-parity-run not given (not the ctest run of a rules build)')
+        return hard
+    tampered = bytearray(signed_pe)
+    tampered[0x400 + 100] ^= 0xFF
+    corpus = os.path.join(tmp, 'd12')
+    os.mkdir(corpus)
+    for name, data in (('signed.exe', signed_pe), ('tampered.exe', bytes(tampered))):
+        with open(os.path.join(corpus, name), 'wb') as f:
+            f.write(data)
+    whole = len(signed_pe) - 0x400
+    data_dir = os.path.join(REPO, 'engine', 'data')
+    with open(os.path.join(data_dir, 'scoring.stage1.json'), encoding='utf-8') as f:
+        without_d12 = json.load(f)
+    without_d12['switches']['d12_verified_certificate_only'] = False
+    without_path = os.path.join(tmp, 'scoring.stage1-without-d12.json')
+    with open(without_path, 'w', encoding='utf-8') as f:
+        json.dump(without_d12, f)
+    sizes = {}
+    for label, table, rules in (('stage1', os.path.join(data_dir, 'scoring.stage1.json'), 'rules-stage1'),
+                                ('without_d12', without_path, 'rules-stage1'),
+                                ('parity', os.path.join(data_dir, 'scoring.reference.json'), None)):
+        rules_dir = os.path.join(data_dir, rules) if rules else os.path.join(REPO, 'rules')
+        out, details = os.path.join(tmp, f'd12-{label}.jsonl'), os.path.join(tmp, f'd12-{label}.details.jsonl')
+        done = subprocess.run([PARITY_RUN, '--corpus', corpus, '--out', out, '--details', details, '--rules', rules_dir,
+                               '--reputation', os.path.join(REPO, 'data', 'reputation.json'), '--scoring', table,
+                               '--signature-roots', roots_path, '--signature-pin', pinned,
+                               '--signature-policy', policy_path], capture_output=True, timeout=900)
+        if done.returncode != 0:
+            return [f'D-12: mie-parity-run ({label}) failed: {done.stderr[-400:]!r}']
+        with open(details, encoding='utf-8') as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                record = json.loads(line)
+                found = [x['description'] for x in record['findings'] if x['category'] == 'overlay_high_entropy']
+                size = None
+                if found:
+                    size = int(found[0].split('PE overlay (', 1)[1].split(' bytes', 1)[0])
+                sizes[(label, record['path'])] = size
+    print(f'D-12 overlay sizes (whole overlay {whole}): {sizes}')
+    required = [(('stage1', 'tampered.exe'), whole), (('without_d12', 'tampered.exe'), 8192),
+                (('parity', 'signed.exe'), None), (('parity', 'tampered.exe'), None)]
+    if os.name != 'nt':
+        required.append((('stage1', 'signed.exe'), 8192))
+    for key, want in required:
+        ok = sizes.get(key) == want
+        print(f"{'PASS' if ok else 'FAIL'}  D-12 {key[0]} {key[1]}: overlay measured {sizes.get(key)}, expected {want}")
+        if not ok:
+            hard.append(f'D-12 {key}: {sizes.get(key)} != {want}')
+    return hard
+
+
 def d5_big_part(big, tmp, roots_path, pinned, policy_path):
     """D-5 (reviewer's §25.2): a test-signed allowed program of over 32 MiB is checked and capped by
     the engine with the stage 1 table, and not checked with the parity table (the reference's skip).
@@ -1362,6 +1439,7 @@ def main():
                             f'{c_line!r}')
         hard.extend(d24_part(dict(inputs)['valid_sha256'], tmp, roots_path, pinned, policy_path))
         hard.extend(d5_big_part(EXTRA.get('big_signed'), tmp, roots_path, pinned, policy_path))
+        hard.extend(d12_part(EXTRA.get('d12_signed'), tmp, roots_path, pinned, policy_path))
 
     print(f'seed {SEED}; named cases {len(cases)}; damaged variants {len(variants)}')
     print('reference statuses over all inputs:', json.dumps(counts, sort_keys=True))

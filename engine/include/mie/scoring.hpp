@@ -42,6 +42,7 @@ struct ProfileSwitches {
     bool d5_whole_file = false;                // D-5 (R-5 and its fix-branch rows, P2-1)
     bool d6_protected_eicar = false;           // D-6 (F-14)
     bool d14_overlay = false;                  // D-14 (real overlay detection)
+    bool d12_verified_certificate_only = false;  // D-12 (N-1)
     SignatureSwitches signature;
     bool operator==(const ProfileSwitches&) const = default;
 };

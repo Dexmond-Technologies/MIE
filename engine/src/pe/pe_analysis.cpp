@@ -590,15 +590,16 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
     // D-14 (stage 1): get_overlay_entropy as the reference meant it. The pieces from the overlay
     // start to the end of the file; a VALID certificate table at or after the start is cut out,
     // only the spans its DER lengths declare; the entropy is taken over at most
-    // MAX_OVERLAY_ENTROPY_BYTES of what is left and rounded to 4 places. (D-12 later narrows
-    // "valid" to "verified".)
+    // MAX_OVERLAY_ENTROPY_BYTES of what is left and rounded to 4 places. D-12 narrows "valid" to
+    // "verified" (options.d12_verified_certificate_only).
     if (!options.d14_overlay || !image.overlay_start) {
         return out;
     }
     const std::uint64_t start = *image.overlay_start;
     const std::uint64_t end = data.size();
     std::vector<std::pair<std::uint64_t, std::uint64_t>> pieces{{start, end}};
-    if (image.certificates.valid && image.certificates.offset >= start) {
+    const bool may_cut = !options.d12_verified_certificate_only || options.certificate_verified;  // D-12
+    if (image.certificates.valid && image.certificates.offset >= start && may_cut) {
         pieces.clear();
         std::uint64_t pos = start;
         for (const Range& span : image.certificates.spans) {

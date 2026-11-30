@@ -26,10 +26,17 @@ public:
         // On Windows the second check is WinVerifyTrust on `native_handle` (the worker's
         // handed-over handle, cap step 2, reviewer's B-4742); without one it answers "disagree"
         // (no cap): an archive member never gets the cap on Windows (D-24).
-        if (out.publisher_allowed && options_.require_second_check &&
-            !signature::second_check(data, checked, options_, native_handle).agree) {
+        // D-12: it is asked for every walker-"valid" file (not only an allowed publisher's),
+        // because a verified table is also what lets the overlay entropy leave its bytes out.
+        bool agree = true;
+        if (checked.certificate_table_verified && options_.require_second_check) {
+            agree = signature::second_check(data, checked, options_, native_handle).agree;
+        }
+        if (!agree) {
             out.publisher_allowed = false;
         }
+        out.certificate_table_verified = checked.certificate_table_verified && agree;
+        out.cert_offset = checked.cert_offset;
         return out;
     }
 

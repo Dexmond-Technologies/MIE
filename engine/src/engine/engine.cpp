@@ -180,6 +180,7 @@ pe::AnalysisOptions analysis_options_of(const EngineOptions& options) {
     out.d3_imports = options.d3_imports;
     out.d4_no_dll_zero_entry = options.d4_no_dll_zero_entry;
     out.d14_overlay = options.d14_overlay;
+    out.d12_verified_certificate_only = options.d12_verified_certificate_only;
     out.d2_import_precision = options.d2_import_precision;
     return out;
 }
@@ -649,7 +650,20 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     // --- Executable analysis (core.py:180-256) ---
     std::vector<strings::Span> import_name_spans;
     if (pe_parsed) {
-        const pe::Analysis analysis = pe::analyze(image, data, packer_rules, analysis_options_of(options_));
+        // --- Signature (core.py:258-272), asked BEFORE the analysis (it has no side effect), so
+        // that D-12's overlay entropy knows whether the certificate table was verified. The cap
+        // is applied below, where the reference applies it. The reference also skips the check
+        // when the file is bigger than the buffer. ---
+        SignatureResult signature;
+        // D-5 (§25.2): every file held in memory is checked (the verifier's own limit is raised).
+        if ((whole_file_in_buffer || options_.d5_whole_file) && verifier_ != nullptr) {
+            signature = verifier_->verify(data, native_handle);
+        }
+        pe::AnalysisOptions analysis_options = analysis_options_of(options_);
+        analysis_options.certificate_verified =
+            signature.certificate_table_verified && image.certificates.present &&
+            signature.cert_offset == image.certificates.offset;  // the very table the cut would leave out
+        const pe::Analysis analysis = pe::analyze(image, data, packer_rules, analysis_options);
         for (const pe::Range& range : analysis.scored_import_name_spans) {
             import_name_spans.emplace_back(range.begin, range.end);
         }
@@ -731,13 +745,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
             scorer.add_finding("packer_detected", "Packer detected: " + join(packer_evidence, ", "));
         }
 
-        // --- Signature (core.py:258-272). NOT BUILT: the only verifier says "unavailable".
-        // The reference also skips the check when the file is bigger than the buffer. ---
-        SignatureResult signature;
-        // D-5 (§25.2): every file held in memory is checked (the verifier's own limit is raised).
-        if ((whole_file_in_buffer || options_.d5_whole_file) && verifier_ != nullptr) {
-            signature = verifier_->verify(data, native_handle);
-        }
+        // --- The signature cap (core.py:258-272); the check itself ran before the analysis. ---
         if (signature.status == "valid" && signature.publisher_allowed &&
             std::find(options_.trusted_publishers.begin(), options_.trusted_publishers.end(), signature.publisher) !=
                 options_.trusted_publishers.end()) {

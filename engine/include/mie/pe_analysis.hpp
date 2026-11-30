@@ -107,6 +107,11 @@ struct AnalysisOptions {
     // D-14: the overlay is found (pefile's get_overlay_data_start_offset, the method the reference
     // meant), so the overlay warning (> 1 MiB) and the overlay entropy are real.
     bool d14_overlay = false;
+    // D-12 (N-1): a certificate table is cut out of the overlay entropy only when
+    // `certificate_verified` (the engine's signature check verified that very table); otherwise
+    // its bytes are measured like any other overlay bytes. Off: the reference's "looks valid" cut.
+    bool d12_verified_certificate_only = false;
+    bool certificate_verified = false;
     // D-2 import precision: System Hooking / Keylogging Chain requires an actual keystroke-capture
     // API (GetAsyncKeyState, GetKeyState, GetKeyboardState, GetRawInputData, ToUnicode/ToAscii)
     // rather than GetForegroundWindow alone (common in legitimate Win32 GUI/installer code).

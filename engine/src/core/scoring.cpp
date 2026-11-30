@@ -92,7 +92,8 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
                                {"d4_no_dll_zero_entry", &s.d4_no_dll_zero_entry},
                                {"d5_whole_file", &s.d5_whole_file},
                                {"d6_protected_eicar", &s.d6_protected_eicar},
-                               {"d14_overlay", &s.d14_overlay}},
+                               {"d14_overlay", &s.d14_overlay},
+                               {"d12_verified_certificate_only", &s.d12_verified_certificate_only}},
                               error)) {
         return false;
     }

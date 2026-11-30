@@ -103,6 +103,7 @@ PARITY_SWITCHES = {
     'd5_whole_file': False,
     'd6_protected_eicar': False,
     'd14_overlay': False,
+    'd12_verified_certificate_only': False,
     'signature': {
         'verify_every_entry': False,
         'accept_unread_fields': True,

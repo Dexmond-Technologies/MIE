@@ -39,6 +39,10 @@ struct SignatureResult {
     std::string status = "unavailable";  // "valid", "invalid", "unsigned" or "unavailable"
     std::string publisher;
     bool publisher_allowed = false;
+    // D-12: the certificate table's bytes were verified (the walker's "valid" and, where the
+    // profile requires it, the second check's agreement), and where that table starts.
+    bool certificate_table_verified = false;
+    std::uint64_t cert_offset = 0;
 };
 
 class SignatureVerifier {
@@ -79,6 +83,8 @@ struct EngineOptions {
     bool d6_protected_eicar = false;
     // D-14: real overlay detection (pe_overlay, overlay_high_entropy).
     bool d14_overlay = false;
+    // D-12 (N-1): certificate bytes are left out of the overlay entropy only when verified.
+    bool d12_verified_certificate_only = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };
