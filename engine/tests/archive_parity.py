@@ -786,12 +786,20 @@ def fixed_cases():
     # are printed; equal views pass (e.g. both refuse a header), else the C++ view must be exactly
     # "archive, not complete, no members, a (HardCeiling) reason" (ceiling_explains).
     inner = member('a.txt') + END
-    for label, dictionary in (('256_mib', LZMA_LIMIT), ('256_mib_plus_1', LZMA_LIMIT + 1),
-                              ('384_mib', LZMA_LIMIT + LZMA_LIMIT // 2), ('2_gib', 2048 * MIB),
-                              ('uint32_max', 0xFFFFFFFF)):
+    # KD-1's boundary (B-4525): exactly 256 MiB must equal the reference, compared field by field.
+    yield 'tar_lzma_alone_dictionary_256_mib', lzma_alone_with_dictionary(inner, LZMA_LIMIT), 'fixed'
+    yield 'tar_xz_dictionary_256_mib', xz_with_dictionary_code(inner, 32), 'fixed'
+    for label, dictionary in (('256_mib_plus_1', LZMA_LIMIT + 1), ('384_mib', LZMA_LIMIT + LZMA_LIMIT // 2),
+                              ('2_gib', 2048 * MIB), ('uint32_max', 0xFFFFFFFF)):
         yield f'tar_lzma_alone_dictionary_{label}', lzma_alone_with_dictionary(inner, dictionary), 'ceiling check'
-    for label, code in (('256_mib', 32), ('384_mib', 33), ('uint32_max', 40)):
+    for label, code in (('384_mib', 33), ('uint32_max', 40)):
         yield f'tar_xz_dictionary_{label}', xz_with_dictionary_code(inner, code), 'ceiling check'
+    # A PLAIN tar whose first 13 bytes (its first member's name) form an LZMA_Alone header with a
+    # 2 GiB dictionary and an unknown size (B-4525): the reference decodes garbage, gets an error,
+    # and opens it plain; the engine stops at the ceiling and must still open it plain. Same members
+    # on both sides, and the HardCeiling reason in the engine's view only.
+    lzma_like = b']' + struct.pack('<I', 2048 * MIB) + b'\xff' * 8
+    yield 'tar_plain_named_like_lzma_alone', member(lzma_like, TEXT) + member('a.txt') + END, 'ceiling plain check'
 
 
 def lzma_alone_with_dictionary(data, dictionary):
@@ -826,16 +834,30 @@ def xz_with_dictionary_code(data, code):
     return bytes(out)
 
 
-def ceiling_explains(want, have):
-    """A sentence when a ceiling check passes (B-4519), else None: equal views, or the C++ view is
-    exactly an archive that was not read because of the hard ceiling."""
+def ceiling_explains(want, have, plain=False):
+    """A sentence when a ceiling check passes (B-4519, B-4525), else None.
+    A reference that failed (MemoryError) never passes. Equal views pass. Otherwise, when `plain`
+    is false, the C++ view must be exactly an archive that was not read because of the hard
+    ceiling: not complete, no members, every reason (HardCeiling). When `plain` is true (a plain
+    tar opened after the xz/lzma attempt stopped), it must equal the reference in is_archive and
+    members, and its reasons must be the reference's plus HardCeiling ones, not complete."""
     if not have:
         return None
-    if all(want.get(f) == have.get(f) for f in FIELDS if f in want):
-        return 'both sides the same'
+    want_reasons = [bytes.fromhex(r).decode('utf-8', 'replace') for r in want.get('reasons_hex', [])]
+    if any('MemoryError' in r for r in want_reasons):
+        return None
     reasons = [bytes.fromhex(r).decode('utf-8', 'replace') for r in have.get('reasons_hex', [])]
+    ceiling = [r for r in reasons if '(HardCeiling)' in r]
+    if not plain and all(want.get(f) == have.get(f) for f in FIELDS if f in want):
+        return 'both sides the same'
+    if plain:
+        if (ceiling and have.get('complete') is False and have.get('is_archive') == want.get('is_archive')
+                and have.get('members') == want.get('members')
+                and [r for r in reasons if '(HardCeiling)' not in r] == want_reasons):
+            return 'the same members as the reference, plus ' + '; '.join(ceiling)
+        return None
     if (have.get('is_archive') is True and have.get('complete') is False and not have.get('members')
-            and reasons and all('(HardCeiling)' in r for r in reasons)):
+            and reasons and len(ceiling) == len(reasons)):
         return 'the C++ engine stopped at the hard ceiling: an archive, not complete, ' + '; '.join(reasons)
     return None
 
@@ -1011,12 +1033,14 @@ def main():
                     out_file.write(json.dumps({'file': name, 'input_sha256': digest, 'view': want}) + '\n')
                 have = want if REFERENCE_ONLY else got.get(name)
                 tally['inputs'] += 1
-                tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check', 'KD-4 check', 'ceiling check') else 1
+                tally['damaged variants'] += 0 if note in ('base', 'fixed', 'KD-1 check', 'KD-4 check', 'ceiling check',
+                                                          'ceiling plain check') else 1
                 tally['archive for the reference'] += 1 if want['is_archive'] else 0
                 tally['archive for C++'] += 1 if have and have.get('is_archive') else 0
                 if have is None:
                     tally['no line from the probe'] += 1
-                kd1_check = note in ('KD-1 check', 'KD-4 check', 'ceiling check') and 'members' in want and not REFERENCE_ONLY
+                kd1_check = (note in ('KD-1 check', 'KD-4 check', 'ceiling check', 'ceiling plain check') and 'members' in want
+                             and not REFERENCE_ONLY)
                 different = have is None
                 for field in FIELDS:
                     if field not in want or kd1_check:
@@ -1035,7 +1059,7 @@ def main():
                     elif kd == 'ceiling':
                         # B-4519: both views are printed, whatever the outcome
                         print(f'CEILING CASE {name}\n      reference: {show(want)}\n      C++:       {show(have)}')
-                        explained = ceiling_explains(want, have)
+                        explained = ceiling_explains(want, have, plain=note == 'ceiling plain check')
                     else:
                         explained = kd4_explains(name.split('_', 1)[1][:-4], want, have)  # '<number>_<label>.bin'
                     tally[f'{kd} checks'] += 1

@@ -634,6 +634,11 @@ constexpr const char* kLzmaCeiling = "LZMA dictionary over the memory limit";  /
 // OSError into ReadError, bz2open an OSError or EOFError, xzopen an LZMAError or EOFError
 // (1947-2034); a ReadError means "try the next"; anything else gets out.
 std::optional<Opened> open_tar(Bytes file, const Options& options, Meter meter) {
+    // An xz/lzma stream stopped at our LZMA limit (B-4519). The reference, with no limit, would
+    // decode it; if what it decodes is garbage it gets an LZMAError and opens the file plain. So
+    // the plain tar is still tried (B-4525): a plain tar whose first bytes happen to form an
+    // LZMA_Alone header with a huge dictionary keeps its members, and the ceiling stays a reason.
+    std::optional<std::string> ceiling;
     for (const Codec codec : {Codec::Gzip, Codec::Bzip2, Codec::Xz, Codec::Plain}) {
         Opened opened;
         opened.file = open_file(codec, file, meter);
@@ -642,8 +647,8 @@ std::optional<Opened> open_tar(Bytes file, const Options& options, Meter meter) 
             opened.first = opened.tar->next();
         } catch (const PyError& error) {
             if (codec == Codec::Xz && error.type == "HardCeiling" && error.message == kLzmaCeiling) {
-                opened.ceiling = error.message;  // the reference has no limit here (B-4519)
-                return opened;
+                ceiling = error.message;
+                continue;
             }
             const bool ended = error.type == "EOFError";
             if (error.type == "ReadError" || (codec == Codec::Gzip && is_os_error(error)) ||
@@ -655,7 +660,13 @@ std::optional<Opened> open_tar(Bytes file, const Options& options, Meter meter) 
         }
         // Shipped-profile option: a leading block of zero bytes does not make a tar.
         if (!options.tar_leading_zero_block_is_tar && opened.tar->zero_block_first()) continue;
+        opened.ceiling = ceiling;  // read the members, and the stopped stream is still a reason
         return opened;
+    }
+    if (ceiling) {  // no plain tar either: a compressed tar that was not read
+        Opened stopped;
+        stopped.ceiling = ceiling;
+        return stopped;
     }
     return std::nullopt;
 }
@@ -676,8 +687,10 @@ void extract_tar(Bytes file, Sink& sink) {
     const Options& options = sink.options;
     std::optional<Opened> opened = open_tar(file, options, sink.meter);
     if (!opened) throw PyError{"ReadError", "file could not be opened successfully"};
-    if (opened->ceiling) {  // KD-1 on the compressed-tar path: not read, so not complete (B-4519)
-        sink.reasons.push_back("compressed tar stream not read: " + *opened->ceiling + " (HardCeiling)");
+    const std::string ceiling_reason =
+        opened->ceiling ? "compressed tar stream not read: " + *opened->ceiling + " (HardCeiling)" : std::string();
+    if (!opened->tar) {  // KD-1 on the compressed-tar path, and no plain tar: not read, not complete (B-4519)
+        sink.reasons.push_back(ceiling_reason);
         return;
     }
     Tar& tar = *opened->tar;
@@ -753,6 +766,9 @@ void extract_tar(Bytes file, Sink& sink) {
             sink.reasons.push_back("tar end not readable (" + error.type + ")");
         }
     }
+    // Read as a plain tar after the xz/lzma attempt stopped at the ceiling (B-4525): the members
+    // are scanned, and the stream the reference would have decoded first is still not covered.
+    if (opened->ceiling) sink.reasons.push_back(ceiling_reason);
 }
 
 }  // namespace mie::archive::detail
