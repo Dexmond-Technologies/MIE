@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rule lint of the shipped rule set (D-2, design R-2): a rule whose severity is "critical" must have
-a file-type condition (a test of the file's first bytes, such as uint16(0) == 0x5A4D, or a string
-required at offset 0), so that
+a file-type condition: it BEGINS with a top-level test that the first bytes ARE something
+(`uint16(0) == 0x5A4D and ...`, or a string required at offset 0), so that
 plain text can never reach the critical weight on its own.
 
     rules_lint.py [FOLDER]      default: engine/data/rules-stage1
@@ -21,9 +21,28 @@ DEFAULT = os.path.join(REPO, 'engine', 'data', 'rules-stage1')
 RULE = re.compile(r'\brule\s+(\w+)\s*(?::[^{]*)?\{(.*?)\n\}', re.S)
 SEVERITY = re.compile(r'\bseverity\s*=\s*"([^"]*)"')
 CONDITION = re.compile(r'\bcondition\s*:(.*)$', re.S)
-# A test of the file's own leading bytes: uint8/16/32(0) (also the be variants) compared with a value,
-# or a string required AT offset 0 (the EICAR rule's form).
-FILE_TYPE = re.compile(r'\buint(?:8|16|32)(?:be)?\s*\(\s*0\s*\)\s*(?:==|!=)\s*0x[0-9A-Fa-f]+|\$\w+\s+at\s+0\b')
+# D2-C1 (reviewer): the condition must BEGIN with a test that the leading bytes ARE something, as a
+# top-level "and": `uintN(0) == 0x...` followed by `and`, or a string required AT offset 0 (alone or
+# followed by `and`). "!=" proves nothing (every text file is "not MZ"); a test under "or" can be
+# bypassed.
+FILE_TYPE = re.compile(r'^(?:uint(?:8|16|32)(?:be)?\s*\(\s*0\s*\)\s*==\s*0x[0-9A-Fa-f]+\s+and\b'
+                       r'|\$\w+\s+at\s+0\s*(?:$|and\b))', re.S)
+
+
+def top_level_or(condition):
+    """True if the condition has an `or` outside parentheses: then `and` binds tighter, and the part
+    after the `or` can trigger the rule without the file-type test."""
+    depth = 0
+    for i, c in enumerate(condition):
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+        elif depth == 0 and condition[i:i + 2] == 'or' and (i == 0 or not condition[i - 1].isalnum() and
+                                                             condition[i - 1] != '_') \
+                and (i + 2 >= len(condition) or not condition[i + 2].isalnum() and condition[i + 2] != '_'):
+            return True
+    return False
 
 
 def lint_text(name, text):
@@ -35,7 +54,8 @@ def lint_text(name, text):
         severity = SEVERITY.search(body)
         condition = CONDITION.search(body)
         if severity and severity.group(1).lower() == 'critical':
-            if not condition or not FILE_TYPE.search(condition.group(1)):
+            text_of_condition = condition.group(1).strip() if condition else ''
+            if not FILE_TYPE.match(text_of_condition) or top_level_or(text_of_condition):
                 problems.append(f'{name}: rule {rule} is "critical" without a file-type condition')
     return problems
 
@@ -59,9 +79,19 @@ def self_test():
     good = 'rule T { meta: severity = "critical" strings: $a = "x" condition: uint16(0) == 0x5A4D and $a\n}'
     high = 'rule T { meta: severity = "high" strings: $a = "x" condition: $a\n}'
     anchored = 'rule T { meta: severity = "critical" strings: $a = "x" condition: $a at 0\n}'
-    caught = lint_text('bad.yar', bad) == ['bad.yar: rule T is "critical" without a file-type condition']
-    clean = lint_text('good.yar', good) == [] and lint_text('high.yar', high) == [] and lint_text('a.yar', anchored) == []
-    print(f"{'CAUGHT' if caught else 'MISSED'}  a critical rule without a file-type condition")
+    not_mz = 'rule T { meta: severity = "critical" strings: $a = "x" condition: uint16(0) != 0x5A4D and $a\n}'
+    under_or = 'rule T { meta: severity = "critical" strings: $a = "x" condition: $a or uint16(0) == 0x5A4D\n}'
+    at_or = 'rule T { meta: severity = "critical" strings: $a = "x" condition: $a at 0 or $a\n}'
+    and_then_or = 'rule T { meta: severity = "critical" strings: $a = "x" condition: uint16(0) == 0x5A4D and $a or $b\n}'
+    grouped = 'rule T { meta: severity = "critical" strings: $a = "x" condition: uint16(0) == 0x5A4D and ($a or $b)\n}'
+    expected = 'rule T is "critical" without a file-type condition'
+    caught = all(lint_text(n, t) == [f'{n}: {expected}'] for n, t in
+                 (('bad.yar', bad), ('not_mz.yar', not_mz), ('under_or.yar', under_or), ('at_or.yar', at_or),
+                  ('and_then_or.yar', and_then_or)))
+    clean = (lint_text('good.yar', good) == [] and lint_text('high.yar', high) == [] and
+             lint_text('a.yar', anchored) == [] and lint_text('grouped.yar', grouped) == [])
+    print(f"{'CAUGHT' if caught else 'MISSED'}  critical rules without a top-level == test of the leading bytes "
+          f"(none; only != MZ; the test under or; `at 0` under or; a top-level or after the and)")
     print(f"{'OK    ' if clean else 'BROKEN'}  a critical rule with one, and a high rule without one, pass")
     return 0 if caught and clean else 1
 
