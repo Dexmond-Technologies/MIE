@@ -270,10 +270,22 @@ protected:
             // that field changes; every other byte is the file's.
             for (std::size_t i = 0; i < 4; ++i) head_[1 + i] = static_cast<std::uint8_t>(kSubstituteDictionary >> (8 * i));
         }
-        std::size_t head_used = 0, head_made = 0;
-        const Step head_step = run(head_.data(), head_size_, out, out_size, head_used, head_made);
-        if (head_used != head_size_ || head_step != Step::Ok) {  // a header gives no output and no end
-            throw PyError{"LZMAError", "Internal error"};
+        // liblzma may return before it has taken every held byte (the auto decoder reports the
+        // integrity-check kind first: LZMA_NO_CHECK / LZMA_GET_CHECK), so it is called until all
+        // are taken, as the caller's loop would for input never held (run 46346592066).
+        // Such a report can come with nothing taken (the auto decoder's first call), so two empty
+        // steps in a row are allowed; a third means liblzma is stuck.
+        std::size_t head_used = 0, head_made = 0, empty_steps = 0;
+        while (head_used < head_size_) {
+            std::size_t step_used = 0, step_made = 0;
+            const Step head_step = run(head_.data() + head_used, head_size_ - head_used, out + head_made,
+                                       out_size - head_made, step_used, step_made);
+            head_used += step_used;
+            head_made += step_made;
+            empty_steps = step_used == 0 && step_made == 0 ? empty_steps + 1 : 0;
+            if (head_step != Step::Ok || empty_steps > 2) {  // a header gives no end
+                throw PyError{"LZMAError", "Internal error"};
+            }
         }
         std::size_t rest_used = 0, rest_made = 0;
         const Step step = taken < in_size || in_size == 0
