@@ -25,6 +25,7 @@ import winreg
 from pathlib import Path
 
 from common_checks import (
+    APPROVED_REPUTATION_SHA256,
     WINDOWS_INSTALLER_PROGRAMS,
     check_licenses_and_notices,
     check_wording,
@@ -712,6 +713,11 @@ def main() -> int:
         missing_installed.append("unins000.exe")
     if (install_dir / "mie-probe.exe").exists():
         missing_installed.append("UNEXPECTED:mie-probe.exe")
+    installed_reputation = install_dir / "data" / "reputation.json"
+    if not installed_reputation.is_file():
+        missing_installed.append("data/reputation.json")
+    elif hashlib.sha256(installed_reputation.read_bytes()).hexdigest() != APPROVED_REPUTATION_SHA256:
+        missing_installed.append("WRONG:data/reputation.json (not the approved list, B-4588)")
 
     expected_shortcuts = [
         start_menu_dir / "Start Dexmond MIE Background Service.lnk",

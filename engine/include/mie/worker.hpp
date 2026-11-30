@@ -146,6 +146,12 @@ struct Config {
 bool load_config(const std::filesystem::path& scoring, const std::filesystem::path& reputation,
                  const std::filesystem::path& rules_directory, Config& out, std::string& error);
 
+// The release's loader: reads `data_dir`/scoring.json, reputation.json and rules/ (as
+// load_config), then refuses unless the bytes read are exactly the data pinned into this
+// build (mie/data_pins.hpp): nothing missing, nothing changed, no further rule file, every rule
+// file readable. The bytes checked are the bytes kept in `out`.
+bool load_release_config(const std::filesystem::path& data_dir, Config& out, std::string& error);
+
 // The pool size proposed for a machine: kProposedPoolSize, at most the number of processor
 // cores (1 when the system does not say).
 int proposed_pool_size();

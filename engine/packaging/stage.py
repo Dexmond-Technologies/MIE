@@ -9,6 +9,8 @@ commit from `engine/third_party/pins.json` and lays out one clean staging direct
   - `licenses/` containing the upstream licence texts from the pinned vcpkg build
     and `THIRD-PARTY-NOTICES.txt` generated from `engine/third_party/pins.json`
   - `README.txt` rendered from `engine/packaging/wording.json`
+  - `data/`: the scoring table, the reputation list and the rule files, exactly the files
+    pinned by SHA-256 into the programs at configure time (mie/data_pins.hpp)
 
 Supports `--with-ui` / `WITH_UI=ON` (default OFF): when ON, also stages `mie-ui`,
 Qt 6 Core/Gui/Widgets and the platform plugin as separate, replaceable shared
@@ -28,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common_checks import check_worker_and_no_forbidden_programs
+from common_checks import APPROVED_REPUTATION_SHA256, check_worker_and_no_forbidden_programs
 
 PACKAGING_DIR = Path(__file__).resolve().parent
 ENGINE_DIR = PACKAGING_DIR.parent
@@ -518,6 +520,32 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def stage_data(stage_dir: Path, build_dir: Path) -> list[dict]:
+    """Copies the shipped data into `data/`: exactly the files CMake pinned at configure time
+    (`generated/data_pins.json`, the same table that is built into the programs, see
+    mie/data_pins.hpp), and checks every copy against its pin. The service refuses to start on
+    any difference, so a mismatch here stops the staging."""
+    pins_file = build_dir / "generated" / "data_pins.json"
+    pins = json.loads(pins_file.read_text(encoding="utf-8"))
+    if not pins:
+        raise RuntimeError(f"{pins_file}: no pinned data file")
+    data_dir = stage_dir / "data"
+    for pin in pins:
+        source = (REPO_ROOT / pin["source"]).resolve()
+        if REPO_ROOT not in source.parents:
+            raise RuntimeError(f"data file {pin['path']}: source {pin['source']!r} is outside the repository")
+        target = data_dir / pin["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        digest = sha256_file(target)
+        if digest != pin["sha256"]:
+            raise RuntimeError(f"data file {pin['path']}: sha256 {digest}, the programs are built with {pin['sha256']}")
+    staged = sorted(p.relative_to(data_dir).as_posix() for p in data_dir.rglob("*") if p.is_file())
+    if staged != sorted(pin["path"] for pin in pins):
+        raise RuntimeError(f"data/ holds {staged}, the pins name {sorted(pin['path'] for pin in pins)}")
+    return [{"path": pin["path"], "sha256": pin["sha256"]} for pin in pins]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build and stage Dexmond MIE install tree")
     parser.add_argument("--build-dir", default="build-pkg/engine-build")
@@ -651,6 +679,13 @@ def main() -> int:
         stage_dir, build_dir, vcpkg_root, pins, args.with_ui, staged_crt
     )
     write_readme(stage_dir, wording, version, short_sha, signed, args.with_ui)
+    data_pins = stage_data(stage_dir, build_dir)
+    reputation_sha256 = next(pin["sha256"] for pin in data_pins if pin["path"] == "reputation.json")
+    if reputation_sha256 != APPROVED_REPUTATION_SHA256:
+        raise RuntimeError(
+            f"data/reputation.json has sha256 {reputation_sha256}; the approved list (B-4588) is "
+            f"{APPROVED_REPUTATION_SHA256}"
+        )
 
     files_manifest = []
     for p in sorted(stage_dir.rglob("*")):
@@ -675,11 +710,15 @@ def main() -> int:
         "signed": signed,
         "stage_dir": str(stage_dir),
         "staged_crt": staged_crt,
+        # the data built into the programs; the reputation list is named for the release notes
+        "reputation_sha256": reputation_sha256,
+        "data_pins": data_pins,
         "files": files_manifest,
     }
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    print(f"Reputation list data/reputation.json: sha256={reputation_sha256}", flush=True)
     print(f"Staged {len(files_manifest)} files into {stage_dir}:", flush=True)
     for entry in files_manifest:
         print(f"  {entry['path']} ({entry['size']} bytes, sha256={entry['sha256']})")

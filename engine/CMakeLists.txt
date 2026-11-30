@@ -94,6 +94,43 @@ endif()
 target_include_directories(mie_core PUBLIC include)
 target_link_libraries(mie_core PUBLIC nlohmann_json::nlohmann_json PRIVATE OpenSSL::Crypto)
 
+# ---- the shipped data, pinned by SHA-256 at configure time (mie/data_pins.hpp) -------
+# The scoring table, the reputation list (reputation option A, B-4588) and the rule files the
+# rules engine loads (top-level *.yar / *.yara, not auto_generated.yar). A changed file is
+# re-read on the next build (CMAKE_CONFIGURE_DEPENDS). generated/data_pins.json carries the
+# same table, with each file's place in the repository, for engine/packaging/stage.py.
+# Forward slashes: the Windows CI passes the workspace with backslashes, and the path also goes
+# into a C string (MIE_REPO_ROOT_DIR, tests).
+file(TO_CMAKE_PATH "${MIE_REPO_ROOT}" MIE_REPO_ROOT_SLASHES)
+set(MIE_DATA_PIN_LINES "")
+set(MIE_DATA_PIN_JSON "")
+macro(mie_pin_data name source_relative)
+  file(SHA256 "${MIE_REPO_ROOT_SLASHES}/${source_relative}" mie_pin_digest)
+  string(APPEND MIE_DATA_PIN_LINES "    {\"${name}\", \"${mie_pin_digest}\"},\n")
+  if(NOT MIE_DATA_PIN_JSON STREQUAL "")
+    string(APPEND MIE_DATA_PIN_JSON ",\n")
+  endif()
+  string(APPEND MIE_DATA_PIN_JSON
+         "  {\"path\": \"${name}\", \"sha256\": \"${mie_pin_digest}\", \"source\": \"${source_relative}\"}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MIE_REPO_ROOT_SLASHES}/${source_relative}")
+endmacro()
+mie_pin_data("scoring.json" "engine/data/scoring.reference.json")
+mie_pin_data("reputation.json" "data/reputation.json")
+file(GLOB MIE_RULE_FILES RELATIVE "${MIE_REPO_ROOT_SLASHES}/rules" CONFIGURE_DEPENDS
+     "${MIE_REPO_ROOT_SLASHES}/rules/*.yar" "${MIE_REPO_ROOT_SLASHES}/rules/*.yara")
+list(SORT MIE_RULE_FILES)
+list(REMOVE_ITEM MIE_RULE_FILES "auto_generated.yar")
+if(NOT MIE_RULE_FILES)
+  message(FATAL_ERROR "no rule file under ${MIE_REPO_ROOT_SLASHES}/rules: nothing to pin")
+endif()
+foreach(mie_rule IN LISTS MIE_RULE_FILES)
+  mie_pin_data("rules/${mie_rule}" "rules/${mie_rule}")
+endforeach()
+configure_file(src/core/data_pins.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/data_pins.inc" @ONLY)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/data_pins.json" "[\n${MIE_DATA_PIN_JSON}\n]\n")
+target_sources(mie_core PRIVATE src/core/data_pins.cpp)
+target_include_directories(mie_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
 # ---- worker confinement ---------------------------------------------------------------
 if(WIN32)
   set(MIE_SANDBOX_SOURCE src/sandbox/sandbox_win.cpp)
@@ -242,6 +279,7 @@ if(MIE_BUILD_TESTS)
   find_package(Catch2 3 CONFIG REQUIRED)
   add_executable(mie_tests
     tests/test_archive.cpp
+    tests/test_data_pins.cpp
     tests/test_entropy.cpp
     tests/test_frame.cpp
     tests/test_hash.cpp
@@ -251,6 +289,7 @@ if(MIE_BUILD_TESTS)
   )
   target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive LibLZMA::LibLZMA Catch2::Catch2WithMain Threads::Threads)
   target_compile_definitions(mie_tests PRIVATE "MIE_SCORING_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.reference.json\"")
+  target_compile_definitions(mie_tests PRIVATE "MIE_REPO_ROOT_DIR=\"${MIE_REPO_ROOT_SLASHES}\"")
   add_test(NAME unit COMMAND mie_tests)
 
   find_package(Python3 COMPONENTS Interpreter REQUIRED)

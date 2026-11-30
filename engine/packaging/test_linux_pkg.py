@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import hashlib
 import json
 import os
 import pwd
@@ -28,6 +29,7 @@ import time
 from pathlib import Path
 
 from common_checks import (
+    APPROVED_REPUTATION_SHA256,
     LINUX_PACKAGE_PROGRAMS,
     PINS_PATH,
     REPO_ROOT,
@@ -217,6 +219,8 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         "/opt/dexmond-mie/mie-worker": 0o755,
         "/opt/dexmond-mie/mie-autostart": 0o755,
         "/opt/dexmond-mie/README.txt": 0o644,
+        "/opt/dexmond-mie/data/scoring.json": 0o644,
+        "/opt/dexmond-mie/data/reputation.json": 0o644,
         "/opt/dexmond-mie/licenses/THIRD-PARTY-NOTICES.txt": 0o644,
         "/usr/bin/mie": 0o755,
         "/etc/xdg/autostart/dexmond-mie-service.desktop": 0o644,
@@ -245,6 +249,12 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
             l3_errors.append(f"{fpath} mode is {oct(mode)}, expected {oct(exp_mode)}")
         if mode & 0o6000:
             l3_errors.append(f"{fpath} has setuid/setgid bit ({oct(mode)})")
+
+    installed_reputation = Path("/opt/dexmond-mie/data/reputation.json")
+    if installed_reputation.is_file():
+        digest = hashlib.sha256(installed_reputation.read_bytes()).hexdigest()
+        if digest != APPROVED_REPUTATION_SHA256:
+            l3_errors.append(f"{installed_reputation} has sha256 {digest}, the approved list is {APPROVED_REPUTATION_SHA256}")
 
     for root_str, dirs, files in os.walk("/opt/dexmond-mie"):
         for item in [*dirs, *files]:

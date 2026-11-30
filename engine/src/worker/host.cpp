@@ -18,6 +18,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <span>
 #include <thread>
@@ -27,6 +28,7 @@
 #include <nlohmann/json.hpp>
 
 #include "mie/channel/frame.hpp"
+#include "mie/data_pins.hpp"
 #include "mie/hash.hpp"
 #include "mie/scoring.hpp"
 #include "mie/version.hpp"
@@ -237,6 +239,28 @@ bool load_config(const std::filesystem::path& scoring, const std::filesystem::pa
     config.rules = rules::collect_rule_sources(rules_directory);
     if (config.rules.size() > kMaxRuleFiles) {
         error = "too many rule files";
+        return false;
+    }
+    out = std::move(config);
+    return true;
+}
+
+bool load_release_config(const std::filesystem::path& data_dir, Config& out, std::string& error) {
+    Config config;
+    if (!load_config(data_dir / "scoring.json", data_dir / "reputation.json", data_dir / "rules", config, error)) {
+        return false;
+    }
+    std::map<std::string, std::string> files;
+    files.emplace("scoring.json", config.scoring_json);
+    files.emplace("reputation.json", config.reputation_json);
+    for (const rules::RuleSource& rule : config.rules) {
+        if (!rule.readable) {
+            error = "data file cannot be read: rules/" + rule.file;
+            return false;
+        }
+        files.emplace("rules/" + rule.file, rule.text);
+    }
+    if (!mie::data::check(files, error)) {
         return false;
     }
     out = std::move(config);

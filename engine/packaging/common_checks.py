@@ -23,6 +23,11 @@ WORDING_PATH = PACKAGING_DIR / "wording.json"
 ISS_PATH = PACKAGING_DIR / "windows" / "mie.iss"
 LEGAL_DIR = PACKAGING_DIR / "legal"
 
+# The owner's reputation option A (B-4588): v1 ships the reference data/reputation.json
+# unchanged (233 bytes: two EICAR hashes, no trusted hash). Staging and both package tests
+# require exactly this file; a different list needs a new decision, not a new hash here.
+APPROVED_REPUTATION_SHA256 = "9bc5eb4e0f46bde371483ef3499fd082e3ab17b928f77eb41d68ca047f782a49"
+
 EXPECTED_FIXED_SENTENCES = {
     "what_it_does": (
         "Dexmond MIE checks files and reports what it finds. "
