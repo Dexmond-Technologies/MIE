@@ -138,4 +138,9 @@ Image parse(std::span<const std::uint8_t> data);
 // does not read them).
 std::vector<std::pair<std::string, std::vector<std::string>>> reference_imports(const Image& image);
 
+// D-3 (design F-8, F-9; the fix branch's _get_imports at 79561d1): the import table AND the
+// delay-import table, in that order; one entry per DLL name in order of first appearance; a DLL
+// listed again ADDS its names; a name already listed for that DLL is not repeated.
+std::vector<std::pair<std::string, std::vector<std::string>>> stage1_imports(const Image& image);
+
 }  // namespace mie::pe

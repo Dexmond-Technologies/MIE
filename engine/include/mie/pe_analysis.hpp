@@ -99,6 +99,9 @@ std::optional<std::size_t> section_at_rva(const Image& image, std::int64_t rva);
 
 // The profile's choices for the analysis (design 7b; the parity profile: all false).
 struct AnalysisOptions {
+    // D-3 (F-7, F-8, F-9): delay imports read, a DLL listed twice merged, and the import lists of
+    // the fix branch (NtAllocateVirtualMemory, the W and WinHTTP internet APIs, CreateRemoteThreadEx).
+    bool d3_imports = false;
     // D-2 import precision: System Hooking / Keylogging Chain requires an actual keystroke-capture
     // API (GetAsyncKeyState, GetKeyState, GetKeyboardState, GetRawInputData, ToUnicode/ToAscii)
     // rather than GetForegroundWindow alone (common in legitimate Win32 GUI/installer code).

@@ -338,11 +338,12 @@ if(MIE_BUILD_TESTS)
     tests/test_pe_d2.cpp
     tests/test_result.cpp
     tests/test_scoring.cpp
+    tests/test_pe_d3.cpp
     tests/test_second_check.cpp
     tests/test_strings_d1.cpp
     tests/test_transport.cpp
   )
-  target_link_libraries(mie_tests PRIVATE mie_core mie_pe_analysis mie_channel mie_archive mie_signature LibLZMA::LibLZMA
+  target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive mie_signature mie_pe_analysis LibLZMA::LibLZMA
                         Catch2::Catch2WithMain Threads::Threads)
   target_compile_definitions(mie_tests PRIVATE "MIE_SCORING_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.reference.json\"")
   target_compile_definitions(mie_tests PRIVATE "MIE_STAGE1_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.stage1.json\"")

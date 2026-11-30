@@ -86,7 +86,8 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
     if (!read_closed_booleans(top, "switches",
                               {{"never_clean_when_incomplete", &s.never_clean_when_incomplete},
                                {"d1_fixed_b64_executable", &s.d1_fixed_b64_executable},
-                               {"d2_import_precision", &s.d2_import_precision}},
+                               {"d2_import_precision", &s.d2_import_precision},
+                               {"d3_imports", &s.d3_imports}},
                               error)) {
         return false;
     }

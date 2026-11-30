@@ -57,6 +57,17 @@ const std::array<string_view, 20>& suspicious_imports() {
     return kList;
 }
 
+// D-3 (F-7): the names the fix branch (79561d1) adds to SUSPICIOUS_IMPORTS.
+const std::array<string_view, 5>& suspicious_imports_d3() {
+    static const std::array<string_view, 5> kList{
+        MIE_INTERNAL_STR("NtAllocateVirtualMemory"), "InternetOpenW", "InternetOpenUrlW", "WinHttpOpen",
+        "WinHttpSendRequest"};
+    return kList;
+}
+// D-3 (F-7): added to the download chain.
+constexpr std::array<string_view, 4> kDownloadD3{"InternetOpenW", "InternetOpenUrlW", "WinHttpOpen",
+                                                 "WinHttpSendRequest"};
+
 // _LOADLIB, pe_analyzer.py:57
 const std::array<string_view, 5>& load_lib_apis() {
     static const std::array<string_view, 5> kList{
@@ -84,46 +95,55 @@ struct ChainApis {
     std::vector<string_view> apis;
 };
 
-const std::vector<ChainApis>& chain_apis(bool d2_import_precision) {
-    const auto build = [](bool precision) {
-        std::vector<ChainApis> t;
-        t.push_back({"Process Injection Chain",                                   // :71-73
-                     {MIE_INTERNAL_STR("VirtualAllocEx"), MIE_INTERNAL_STR("VirtualAlloc"),
-                      MIE_INTERNAL_STR("WriteProcessMemory"), MIE_INTERNAL_STR("NtWriteVirtualMemory"),
-                      MIE_INTERNAL_STR("CreateRemoteThread"), MIE_INTERNAL_STR("NtCreateThreadEx"),
-                      MIE_INTERNAL_STR("QueueUserAPC")}});
-        t.push_back({"Remote Download & Exec Chain",                              // :74-76
-                     {"URLDownloadToFileA", "URLDownloadToFileW", "InternetOpenA", "InternetOpenUrlA",
-                      "WinExec", "ShellExecuteA", "ShellExecuteW", "CreateProcessA", "CreateProcessW"}});
-        if (precision) {
-            t.push_back({"System Hooking / Keylogging Chain",
-                         {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetRawInputData",
-                          "ToUnicode", "ToUnicodeEx", "ToAscii"}});
-        } else {
-            t.push_back({"System Hooking / Keylogging Chain",                     // :77-78
-                         {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetForegroundWindow"}});
-        }
-        ChainApis dynamic{"Dynamic API Resolution Chain", {}};                    // :79-80
-        const auto& ll = load_lib_apis();
-        dynamic.apis.assign(ll.begin(), ll.end());
-        dynamic.apis.insert(dynamic.apis.end(),
-                            {"GetProcAddress", MIE_INTERNAL_STR("VirtualAlloc"), "VirtualProtect"});
-        t.push_back(std::move(dynamic));
-        ChainApis persistence{"Persistence Chain", {"RegSetValueExA", "RegSetValueExW"}};  // :81
-        persistence.apis.insert(persistence.apis.end(), kExec.begin(), kExec.end());
-        t.push_back(std::move(persistence));
-        t.push_back({"Privilege Adjustment Chain",                                // :82-83
-                     {"OpenProcessToken", "AdjustTokenPrivileges", "LookupPrivilegeValueA",
-                      "LookupPrivilegeValueW"}});
-        ChainApis antidebug{"Anti-Debug Chain", {MIE_INTERNAL_STR("IsDebuggerPresent")}};  // :84
-        const auto& ad = antidebug_extra_apis();
-        antidebug.apis.insert(antidebug.apis.end(), ad.begin(), ad.end());
-        t.push_back(std::move(antidebug));
-        return t;
-    };
-    static const std::vector<ChainApis> parity_table = build(false);
-    static const std::vector<ChainApis> stage1_table = build(true);
-    return d2_import_precision ? stage1_table : parity_table;
+std::vector<ChainApis> build_chain_apis(bool d3, bool d2_import_precision) {
+    std::vector<ChainApis> t;
+    t.push_back({"Process Injection Chain",                                   // :71-73
+                 {MIE_INTERNAL_STR("VirtualAllocEx"), MIE_INTERNAL_STR("VirtualAlloc"),
+                  MIE_INTERNAL_STR("WriteProcessMemory"), MIE_INTERNAL_STR("NtWriteVirtualMemory"),
+                  MIE_INTERNAL_STR("CreateRemoteThread"), MIE_INTERNAL_STR("NtCreateThreadEx"),
+                  MIE_INTERNAL_STR("QueueUserAPC")}});
+    t.push_back({"Remote Download & Exec Chain",                              // :74-76
+                 {"URLDownloadToFileA", "URLDownloadToFileW", "InternetOpenA", "InternetOpenUrlA",
+                  "WinExec", "ShellExecuteA", "ShellExecuteW", "CreateProcessA", "CreateProcessW"}});
+    if (d3) {  // F-7, the fix branch's CHAIN_APIS
+        t[0].apis.insert(t[0].apis.end(),
+                         {MIE_INTERNAL_STR("NtAllocateVirtualMemory"), MIE_INTERNAL_STR("CreateRemoteThreadEx")});
+        t[1].apis.insert(t[1].apis.end(), kDownloadD3.begin(), kDownloadD3.end());
+    }
+    if (d2_import_precision) {
+        t.push_back({"System Hooking / Keylogging Chain",
+                     {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetRawInputData",
+                      "ToUnicode", "ToUnicodeEx", "ToAscii"}});
+    } else {
+        t.push_back({"System Hooking / Keylogging Chain",                     // :77-78
+                     {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetForegroundWindow"}});
+    }
+    ChainApis dynamic{"Dynamic API Resolution Chain", {}};                    // :79-80
+    const auto& ll = load_lib_apis();
+    dynamic.apis.assign(ll.begin(), ll.end());
+    dynamic.apis.insert(dynamic.apis.end(),
+                        {"GetProcAddress", MIE_INTERNAL_STR("VirtualAlloc"), "VirtualProtect"});
+    t.push_back(std::move(dynamic));
+    ChainApis persistence{"Persistence Chain", {"RegSetValueExA", "RegSetValueExW"}};  // :81
+    persistence.apis.insert(persistence.apis.end(), kExec.begin(), kExec.end());
+    t.push_back(std::move(persistence));
+    t.push_back({"Privilege Adjustment Chain",                                // :82-83
+                 {"OpenProcessToken", "AdjustTokenPrivileges", "LookupPrivilegeValueA",
+                  "LookupPrivilegeValueW"}});
+    ChainApis antidebug{"Anti-Debug Chain", {MIE_INTERNAL_STR("IsDebuggerPresent")}};  // :84
+    const auto& ad = antidebug_extra_apis();
+    antidebug.apis.insert(antidebug.apis.end(), ad.begin(), ad.end());
+    t.push_back(std::move(antidebug));
+    return t;
+}
+
+const std::vector<ChainApis>& chain_apis(bool d3, bool d2_import_precision) {
+    static const std::vector<ChainApis> t00 = build_chain_apis(false, false);
+    static const std::vector<ChainApis> t01 = build_chain_apis(false, true);
+    static const std::vector<ChainApis> t10 = build_chain_apis(true, false);
+    static const std::vector<ChainApis> t11 = build_chain_apis(true, true);
+    if (d3) return d2_import_precision ? t11 : t10;
+    return d2_import_precision ? t01 : t00;
 }
 
 // ---- helpers ----
@@ -283,7 +303,9 @@ ImportAnalysis analyze_imports(const Image& image, const AnalysisOptions& option
     if (!image.parsed) {
         return out;
     }
-    out.imports = reference_imports(image);  // _get_imports, pe_analyzer.py:557-569
+    const bool d3 = options.d3_imports;
+    // _get_imports, pe_analyzer.py:557-569; D-3: the fix branch's (delay imports, merged)
+    out.imports = d3 ? stage1_imports(image) : reference_imports(image);
 
     NameSet all;
     for (const auto& [dll, names] : out.imports) {
@@ -294,19 +316,33 @@ ImportAnalysis analyze_imports(const Image& image, const AnalysisOptions& option
     }
 
     // get_api_chains, pe_analyzer.py:216-239
-    if ((has(all, MIE_INTERNAL_STR("VirtualAllocEx")) || has(all, MIE_INTERNAL_STR("VirtualAlloc"))) &&
+    if ((has(all, MIE_INTERNAL_STR("VirtualAllocEx")) || has(all, MIE_INTERNAL_STR("VirtualAlloc")) ||
+         (d3 && has(all, MIE_INTERNAL_STR("NtAllocateVirtualMemory")))) &&
         (has(all, MIE_INTERNAL_STR("WriteProcessMemory")) || has(all, MIE_INTERNAL_STR("NtWriteVirtualMemory"))) &&
         (has(all, MIE_INTERNAL_STR("CreateRemoteThread")) || has(all, MIE_INTERNAL_STR("NtCreateThreadEx")) ||
-         has(all, MIE_INTERNAL_STR("QueueUserAPC")))) {
+         has(all, MIE_INTERNAL_STR("QueueUserAPC")) || (d3 && has(all, MIE_INTERNAL_STR("CreateRemoteThreadEx"))))) {
         out.api_chains.emplace_back(
             MIE_INTERNAL_STR("Process Injection Chain (VirtualAllocEx + WriteProcessMemory + Thread Creation)"));
     }
+    static constexpr std::array<string_view, 2> direct_dropper{"URLDownloadToFileA", "URLDownloadToFileW"};
     static constexpr std::array<string_view, 4> download{"URLDownloadToFileA", "URLDownloadToFileW",
                                                          "InternetOpenA", "InternetOpenUrlA"};
     static constexpr std::array<string_view, 5> execute{"WinExec", "ShellExecuteA", "ShellExecuteW",
                                                         "CreateProcessA", "CreateProcessW"};
-    if (has_any(all, download) && has_any(all, execute)) {
-        out.api_chains.emplace_back("Remote Download & Exec Chain (Internet API + Execution)");
+    if ((has_any(all, download) || (d3 && has_any(all, kDownloadD3))) && has_any(all, execute)) {
+        // Under d2_import_precision, direct file-dropper APIs (URLDownloadToFile*), obsolete WinExec,
+        // or compact stager/downloader binaries (<= 120 imports) remain a major api_chain (35 MEDIUM).
+        // General-purpose WinHTTP/WinINet + CreateProcess/ShellExecute in large applications (> 120
+        // imports, such as GUI installers/updaters) is recorded as a minor chain (15) so it still
+        // elevates to MEDIUM+ with any corroborating signal without false-alarming on imports alone.
+        const bool major_download =
+            !options.d2_import_precision || has_any(all, direct_dropper) || has(all, "WinExec") ||
+            out.total_imports <= 120;
+        if (major_download) {
+            out.api_chains.emplace_back("Remote Download & Exec Chain (Internet API + Execution)");
+        } else {
+            out.minor_api_chains.emplace_back("Remote Download & Exec Chain (Internet API + Execution)");
+        }
     }
     static constexpr std::array<string_view, 2> hooks{"SetWindowsHookExA", "SetWindowsHookExW"};
     static constexpr std::array<string_view, 2> capture_parity{"GetAsyncKeyState", "GetForegroundWindow"};
@@ -347,8 +383,9 @@ ImportAnalysis analyze_imports(const Image& image, const AnalysisOptions& option
 
     // get_suspicious_imports, pe_analyzer.py:180-187: sorted(set(...))
     const auto& susp = suspicious_imports();
+    const auto& susp_d3 = suspicious_imports_d3();
     for (const std::string& name : all) {  // a std::set iterates in sorted order
-        if (in_list(susp, name)) {
+        if (in_list(susp, name) || (d3 && in_list(susp_d3, name))) {
             out.suspicious_imports.push_back(name);
         }
     }
@@ -359,10 +396,15 @@ ImportAnalysis analyze_imports(const Image& image, const AnalysisOptions& option
     for (const string_view name : susp) {
         scored.insert(std::string(name));
     }
+    if (d3) {
+        for (const string_view name : susp_d3) {
+            scored.insert(std::string(name));
+        }
+    }
     std::vector<std::string> reported = out.api_chains;
     reported.insert(reported.end(), out.minor_api_chains.begin(), out.minor_api_chains.end());
     for (const std::string& chain : reported) {
-        for (const ChainApis& entry : chain_apis(options.d2_import_precision)) {
+        for (const ChainApis& entry : chain_apis(d3, options.d2_import_precision)) {
             if (starts_with(chain, entry.prefix)) {
                 for (const string_view api : entry.apis) {
                     scored.insert(std::string(api));
@@ -401,8 +443,13 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
     {
         const NameSet scored(out.imports.scored_import_names.begin(), out.imports.scored_import_names.end());
         std::set<std::pair<std::uint64_t, std::uint64_t>> spans;
-        for (const ImportLibrary& library : image.imports) {
-            for (const ImportSymbol& symbol : library.symbols) {
+        std::vector<const ImportLibrary*> libraries;
+        for (const ImportLibrary& library : image.imports) libraries.push_back(&library);
+        if (options.d3_imports) {  // D-3: the fix branch's spans cover the delay imports too
+            for (const ImportLibrary& library : image.delay_imports) libraries.push_back(&library);
+        }
+        for (const ImportLibrary* library : libraries) {
+            for (const ImportSymbol& symbol : library->symbols) {
                 if (symbol.name.empty() || !symbol.has_name_offset) {
                     continue;
                 }

@@ -72,6 +72,12 @@ void score_imports(mie::Scorer& scorer, const mie::pe::ImportAnalysis& imports) 
 
 }  // namespace
 
+mie::pe::AnalysisOptions stage1_d2_options() {
+    mie::pe::AnalysisOptions o;
+    o.d2_import_precision = true;
+    return o;
+}
+
 TEST_CASE("D-2 import precision: legitimate Inno Setup uninstaller stays LOW while parity keeps reference", "[pe][d2]") {
     const mie::pe::Image uninstaller = image_with_imports({
         {"user32.dll", {"SetWindowsHookExW", "GetForegroundWindow", "GetKeyState", "GetKeyboardState", "MessageBoxW"}},
@@ -81,7 +87,7 @@ TEST_CASE("D-2 import precision: legitimate Inno Setup uninstaller stays LOW whi
     });
 
     // Parity preserves the reference's SetWindowsHookEx + GetForegroundWindow chain.
-    const mie::pe::ImportAnalysis parity_imp = mie::pe::analyze_imports(uninstaller, mie::pe::AnalysisOptions{false});
+    const mie::pe::ImportAnalysis parity_imp = mie::pe::analyze_imports(uninstaller, mie::pe::AnalysisOptions{});
     REQUIRE(has_chain_prefix(parity_imp.api_chains, "System Hooking / Keylogging Chain"));
     const mie::ScoringTable parity_tbl = load_table(MIE_SCORING_TABLE_FILE);
     mie::Scorer parity_scorer(parity_tbl);
@@ -91,7 +97,7 @@ TEST_CASE("D-2 import precision: legitimate Inno Setup uninstaller stays LOW whi
 
     // Stage 1: GetForegroundWindow alone is standard GUI code, not keylogging, and routine minor
     // import chains alone cap at 25 (SUSPICIOUS LOW).
-    const mie::pe::ImportAnalysis s1_imp = mie::pe::analyze_imports(uninstaller, mie::pe::AnalysisOptions{true});
+    const mie::pe::ImportAnalysis s1_imp = mie::pe::analyze_imports(uninstaller, stage1_d2_options());
     REQUIRE_FALSE(has_chain_prefix(s1_imp.api_chains, "System Hooking / Keylogging Chain"));
     REQUIRE(s1_imp.api_chains.empty());
     REQUIRE(s1_imp.minor_api_chains.size() == 3);
@@ -108,7 +114,7 @@ TEST_CASE("D-2 import precision: suspicious unsigned installer with corroboratin
         {"kernel32.dll", {"LoadLibraryW", "GetProcAddress", "VirtualAlloc", "CreateProcessW"}},
         {"advapi32.dll", {"RegSetValueExW", "OpenProcessToken", "AdjustTokenPrivileges"}},
     });
-    const mie::pe::ImportAnalysis s1_imp = mie::pe::analyze_imports(installer, mie::pe::AnalysisOptions{true});
+    const mie::pe::ImportAnalysis s1_imp = mie::pe::analyze_imports(installer, stage1_d2_options());
     const mie::ScoringTable s1_tbl = load_table(MIE_STAGE1_TABLE_FILE);
 
     // Routine installer imports (25) + suspicious PowerShell string (5) => 30 (MEDIUM).
@@ -138,7 +144,7 @@ TEST_CASE("D-2 import precision: real keylogger and process injector still trigg
         const mie::pe::Image keylogger = image_with_imports({
             {"user32.dll", {"SetWindowsHookExW", key_api}},
         });
-        const mie::pe::ImportAnalysis imp = mie::pe::analyze_imports(keylogger, mie::pe::AnalysisOptions{true});
+        const mie::pe::ImportAnalysis imp = mie::pe::analyze_imports(keylogger, stage1_d2_options());
         INFO("key_api=" << key_api);
         REQUIRE(has_chain_prefix(imp.api_chains, "System Hooking / Keylogging Chain"));
         mie::Scorer scorer(s1_tbl);
@@ -150,12 +156,69 @@ TEST_CASE("D-2 import precision: real keylogger and process injector still trigg
     const mie::pe::Image injector = image_with_imports({
         {"kernel32.dll", {"VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread"}},
     });
-    const mie::pe::ImportAnalysis inj_imp = mie::pe::analyze_imports(injector, mie::pe::AnalysisOptions{true});
+    const mie::pe::ImportAnalysis inj_imp = mie::pe::analyze_imports(injector, stage1_d2_options());
     REQUIRE(has_chain_prefix(inj_imp.api_chains, "Process Injection Chain"));
     mie::Scorer inj_scorer(s1_tbl);
     score_imports(inj_scorer, inj_imp);
     REQUIRE(inj_scorer.score() == 35);
     REQUIRE(inj_scorer.verdict() == "SUSPICIOUS (MEDIUM)");
+}
+
+TEST_CASE("D-3 + D-2 import precision: download-exec distinguishes droppers from large GUI installers", "[pe][d2][d3]") {
+    mie::pe::AnalysisOptions opts;
+    opts.d3_imports = true;
+    opts.d2_import_precision = true;
+
+    std::vector<std::string> gui_filler;
+    for (int i = 0; i < 150; ++i) {
+        gui_filler.push_back("GuiHelper" + std::to_string(i));
+    }
+    const mie::ScoringTable s1_tbl = load_table(MIE_STAGE1_TABLE_FILE);
+
+    // Large GUI installer with WinHttpOpen + CreateProcessW: minor chain only, stays LOW (<= 25) alone.
+    {
+        auto img = image_with_imports({
+            {"winhttp.dll", {"WinHttpOpen", "WinHttpSendRequest"}},
+            {"kernel32.dll", {"CreateProcessW", "LoadLibraryW", "GetProcAddress", "VirtualAlloc"}},
+            {"user32.dll", gui_filler},
+        });
+        const auto imp = mie::pe::analyze_imports(img, opts);
+        REQUIRE(imp.api_chains.empty());
+        REQUIRE(has_chain_prefix(imp.minor_api_chains, "Remote Download & Exec Chain"));
+        mie::Scorer scorer(s1_tbl);
+        score_imports(scorer, imp);
+        REQUIRE(scorer.score() == 25);
+        REQUIRE(scorer.verdict() == "SUSPICIOUS (LOW)");
+    }
+    // Compact downloader stub (<= 120 imports) with WinHttpOpen + CreateProcessW: still major api_chain (35 MEDIUM).
+    {
+        auto img = image_with_imports({
+            {"winhttp.dll", {"WinHttpOpen", "WinHttpSendRequest"}},
+            {"kernel32.dll", {"CreateProcessW"}},
+        });
+        const auto imp = mie::pe::analyze_imports(img, opts);
+        REQUIRE(has_chain_prefix(imp.api_chains, "Remote Download & Exec Chain"));
+    }
+    // Direct URLDownloadToFileW + CreateProcessW even in a large binary: still major api_chain (35 MEDIUM).
+    {
+        auto img = image_with_imports({
+            {"urlmon.dll", {"URLDownloadToFileW"}},
+            {"kernel32.dll", {"CreateProcessW"}},
+            {"user32.dll", gui_filler},
+        });
+        const auto imp = mie::pe::analyze_imports(img, opts);
+        REQUIRE(has_chain_prefix(imp.api_chains, "Remote Download & Exec Chain"));
+    }
+    // WinHttpOpen + obsolete WinExec even in a large binary: still major api_chain (35 MEDIUM).
+    {
+        auto img = image_with_imports({
+            {"winhttp.dll", {"WinHttpOpen"}},
+            {"kernel32.dll", {"WinExec"}},
+            {"user32.dll", gui_filler},
+        });
+        const auto imp = mie::pe::analyze_imports(img, opts);
+        REQUIRE(has_chain_prefix(imp.api_chains, "Remote Download & Exec Chain"));
+    }
 }
 
 TEST_CASE("Encoded internal string indicators detect genuine malicious indicators identically", "[strings][d2]") {

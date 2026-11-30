@@ -175,6 +175,7 @@ int main(int argc, char** argv) {
     options.never_clean_when_incomplete = table.switches.never_clean_when_incomplete;  // false in parity
     options.d1_fixed_b64_executable = table.switches.d1_fixed_b64_executable;          // false in parity
     options.d2_import_precision = table.switches.d2_import_precision;                  // false in parity
+    options.d3_imports = table.switches.d3_imports;                                    // false in parity
     const mie::UnavailableSignatureVerifier no_signatures;
     std::unique_ptr<mie::AuthenticodeSignatureVerifier> signatures;
     if (with_signatures) {

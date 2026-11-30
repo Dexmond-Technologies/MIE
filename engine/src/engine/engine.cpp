@@ -168,6 +168,14 @@ bool in_set(const std::vector<std::size_t>& set, std::size_t value) {
     return std::find(set.begin(), set.end(), value) != set.end();
 }
 
+// The profile's choices for the executable analysis (D-2, D-3).
+pe::AnalysisOptions analysis_options_of(const EngineOptions& options) {
+    pe::AnalysisOptions out;
+    out.d3_imports = options.d3_imports;
+    out.d2_import_precision = options.d2_import_precision;
+    return out;
+}
+
 // The profile's choices for the string indicators (D-1).
 strings::ScanOptions strings_options_of(const EngineOptions& options) {
     strings::ScanOptions out;
@@ -464,8 +472,7 @@ Engine::Outcome Engine::scan_oversize(std::span<const std::uint8_t> head, std::s
     if (is_pe_data(head)) {
         const pe::Image image = pe::parse(head);
         if (image.parsed) {
-            const pe::ImportAnalysis imports =
-                pe::analyze_imports(image, pe::AnalysisOptions{options_.d2_import_precision});
+            const pe::ImportAnalysis imports = pe::analyze_imports(image, analysis_options_of(options_));
             for (const std::string& chain : imports.api_chains) {
                 scorer.add_finding("api_chain", "Behavioral API Chain detected: " + chain);
             }
@@ -598,8 +605,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     // --- Executable analysis (core.py:180-256) ---
     std::vector<strings::Span> import_name_spans;
     if (pe_parsed) {
-        const pe::Analysis analysis =
-            pe::analyze(image, data, packer_rules, pe::AnalysisOptions{options_.d2_import_precision});
+        const pe::Analysis analysis = pe::analyze(image, data, packer_rules, analysis_options_of(options_));
         for (const pe::Range& range : analysis.scored_import_name_spans) {
             import_name_spans.emplace_back(range.begin, range.end);
         }

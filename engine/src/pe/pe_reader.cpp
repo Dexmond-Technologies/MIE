@@ -899,6 +899,30 @@ private:
 
 Image parse(std::span<const std::uint8_t> data) { return Reader(data).run(); }
 
+std::vector<std::pair<std::string, std::vector<std::string>>> stage1_imports(const Image& image) {
+    std::vector<std::pair<std::string, std::vector<std::string>>> out;
+    std::map<std::string, std::size_t> position;
+    std::vector<std::set<std::string>> seen;
+    for (const std::vector<ImportLibrary>* table : {&image.imports, &image.delay_imports}) {
+        for (const ImportLibrary& library : *table) {
+            const std::string dll = library.dll.empty() ? "unknown" : library.dll;
+            const auto [existing, inserted] = position.try_emplace(dll, out.size());
+            if (inserted) {
+                out.emplace_back(dll, std::vector<std::string>());
+                seen.emplace_back();
+            }
+            const std::size_t at = existing->second;
+            for (const ImportSymbol& symbol : library.symbols) {
+                std::string name = !symbol.name.empty() ? symbol.name : "ordinal_" + std::to_string(symbol.ordinal);
+                if (seen[at].insert(name).second) {
+                    out[at].second.push_back(std::move(name));
+                }
+            }
+        }
+    }
+    return out;
+}
+
 std::vector<std::pair<std::string, std::vector<std::string>>> reference_imports(const Image& image) {
     std::vector<std::pair<std::string, std::vector<std::string>>> out;
     std::map<std::string, std::size_t> position;
