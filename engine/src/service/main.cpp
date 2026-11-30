@@ -21,6 +21,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #include <process.h>
@@ -244,10 +245,33 @@ json item_json(const mie::quarantine::Item& item) {
 
 // The quarantine store, opened at the first quarantine request (a problem with the folder does
 // not stop scanning). Nothing is ever quarantined without a request that says "confirm": true.
+// True if `path` lies in `folder` (both resolved as far as they exist; letters compared without
+// case on Windows).
+bool inside(const fs::path& path, const fs::path& folder) {
+    std::error_code ec;
+    const fs::path p = fs::weakly_canonical(path, ec);
+    const fs::path f = fs::weakly_canonical(folder, ec);
+    if (p.empty() || f.empty()) return false;
+    auto pi = p.begin();
+    for (auto fi = f.begin(); fi != f.end(); ++fi, ++pi) {
+        if (fi->empty()) continue;  // a trailing separator
+        if (pi == p.end()) return false;
+#ifdef _WIN32
+        if (::CompareStringOrdinal(fi->c_str(), -1, pi->c_str(), -1, TRUE) != CSTR_EQUAL) return false;
+#else
+        if (*fi != *pi) return false;
+#endif
+    }
+    return true;
+}
+
 struct Quarantine {
     std::unique_ptr<mie::quarantine::Store> store;
     std::string why_not;
     fs::path chosen;  // --quarantine DIR; empty: the user's default folder
+    // Never quarantined (reviewer's L-4): MIE's own programs, its pinned data (moving a data file
+    // would stop the service, exit 7), and the quarantine folder itself.
+    std::vector<fs::path> own_folders;
 
     mie::quarantine::Store* get() {
         if (!store) {
@@ -293,6 +317,14 @@ json quarantine_answer(const std::string& op, const json& body, Quarantine& quar
         fs::path path;
         std::string code;
         if (!path_field(body, path, code)) return refused(code);
+        for (const fs::path& own : quarantine.own_folders) {
+            if (inside(path, own)) {
+                return refused("refused", "it is in MIE's own program, data or quarantine folder; it was left in place");
+            }
+        }
+        if (inside(path, store->directory())) {
+            return refused("refused", "it is in the quarantine folder; it was left in place");
+        }
         mie::quarantine::Item item;
         if (!store->add(path, body["sha256"].get<std::string>(), body.value("verdict", std::string()), body.value("score", 0),
                         item, error)) {
@@ -492,6 +524,7 @@ int main(int argc, char** argv) {
     ScanEngine engine;
     Quarantine quarantine;
     quarantine.chosen = quarantine_dir;
+    quarantine.own_folders = {program_dir, data_dir};
     mie::worker::HostOptions host_options;
 #ifdef _WIN32
     host_options.worker_program = program_dir / "mie-worker.exe";

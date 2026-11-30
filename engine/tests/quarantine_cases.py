@@ -25,6 +25,7 @@ Each case prints PASS, FAIL, NOT RUN or NOT TESTED with its reason (only FAIL fa
        line reconnects after the question; the service closes an idle connection after 5 s)
   Q-15 a file reached through a linked folder (junction on Windows): the record holds the real
        folder, so the restore succeeds there
+  Q-16 MIE's own data (a pinned file) is never quarantined (reviewer's L-4); the file is untouched
 Files are made here; nothing is downloaded. The quarantine folder is a temporary one (--quarantine).
 """
 import hashlib
@@ -397,6 +398,13 @@ def main():
                   code == 0 and code2 == 0 and in_real, f'({code} {code2} {where} {err2[:300]})')
         else:
             print('NOT RUN  Q-15: the link or junction could not be made')
+        # ---- Q-16 (L-4) ----
+        pinned = os.path.join(data, 'reputation.json')
+        before = sha(pinned)
+        answer = channel.ask('quarantine.add', {'path': pinned, 'sha256': before, 'confirm': True})
+        check("Q-16 MIE's own data is never quarantined; the file untouched",
+              answer.get('ok') is False and "own program, data or quarantine folder" in answer.get('detail', '')
+              and sha(pinned) == before, f'({answer})')
     finally:
         cli(endpoint, 'shutdown')
         try:
