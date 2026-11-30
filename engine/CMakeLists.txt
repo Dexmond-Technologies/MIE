@@ -364,6 +364,12 @@ if(MIE_BUILD_TESTS)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/service_smoke.py
                      $<TARGET_FILE:mie-service> $<TARGET_FILE:mie> ${MIE_REPO_ROOT})
   endif()
+  # D-2 (design R-2): every "critical" rule of the shipped set has a file-type condition.
+  add_test(NAME rules_lint
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/rules_lint.py
+                   ${CMAKE_CURRENT_SOURCE_DIR}/data/rules-stage1)
+  add_test(NAME rules_lint_self_test
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/rules_lint.py --self-test)
   add_test(NAME scoring_vectors
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scoring_vectors_test.py
                    $<TARGET_FILE:mie-scoring-check> ${MIE_REPO_ROOT})

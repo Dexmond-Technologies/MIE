@@ -35,16 +35,16 @@ rule Ransomware_Note_Indicators
 {
     meta:
         description = "Strings typical of ransomware ransom notes"
-        severity = "critical"
+        severity = "high"
         author = "DEXMOND MIE"
     strings:
-        $r1 = "your files have been encrypted" ascii nocase
-        $r2 = "decrypt your files" ascii nocase
-        $r3 = "bitcoin" ascii nocase
-        $r4 = "pay the ransom" ascii nocase
-        $r5 = "restore your files" ascii nocase
+        $r1 = "your files have been encrypted" ascii wide nocase
+        $r2 = "decrypt your files" ascii wide nocase
+        $r3 = "bitcoin" ascii wide nocase
+        $r4 = "pay the ransom" ascii wide nocase
+        $r5 = "restore your files" ascii wide nocase
     condition:
-        2 of them
+        filesize < 64KB and uint16(0) != 0x5A4D and ($r1 or $r2 or $r4) and 2 of them
 }
 
 rule AntiDebug_AntiVM_Strings
