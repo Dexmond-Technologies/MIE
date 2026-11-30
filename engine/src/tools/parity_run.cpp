@@ -261,6 +261,10 @@ int main(int argc, char** argv) {
                               reinterpret_cast<const std::uint8_t*>(reputation_text.data()), reputation_text.size()))}}},
         {"signature_checking", with_signatures ? "AuthenticodeSignatureVerifier with the given roots and policy (TEST)"
                                                : "none: every signature is unavailable"},
+        // As mie-worker-run's header (worker_cases compares the two): which table this run used.
+        {"scoring_sha256", mie::sha256_hex(std::span<const std::uint8_t>(
+                               reinterpret_cast<const std::uint8_t*>(scoring_text.data()), scoring_text.size()))},
+        {"release_data", false},
     };
     out << line_of(header);
 

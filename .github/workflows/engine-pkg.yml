@@ -196,6 +196,10 @@ jobs:
               for try in 1 2 3; do ./.vcpkg/bootstrap-vcpkg.sh -disableMetrics && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
               python3 engine/packaging/stage.py
               python3 engine/packaging/build_linux_packages.py
+              # Test tools for the corpus runs, built in the SAME release build folder after the
+              # packages exist; never staged or packaged (engine/packaging/corpus_tools.py)
+              cmake --build build-pkg/engine-build --parallel 4 --target mie-worker-run mie-parity-run
+              python3 engine/packaging/corpus_tools.py
               chown -R "$HOST_UID:$HOST_GID" "$WORKSPACE/build-pkg" "$WORKSPACE/.vcpkg" "$WORKSPACE/.vcpkg-cache"
               test -f /.dockerenv && echo "IN-CONTAINER-END"
             '
@@ -232,6 +236,13 @@ jobs:
               useradd -m -s /bin/sh mieuser
               python3 /tmp/mie-test/engine/packaging/test_linux_pkg.py --debian-container '/tmp/mie-test/$DEB_NAME'
             "
+      - name: Upload the corpus-run tools of this release build (TEST artefact, never a package; 30 days)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dexmond-mie-corpus-tools-${{ steps.pkg.outputs.version }}-${{ steps.pkg.outputs.short_sha }}-TEST
+          retention-days: 30
+          if-no-files-found: error
+          path: build-pkg/corpus-out/
       - name: Upload unsigned Linux test packages (7 days)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -2,14 +2,20 @@
 // CONFINED WORKER (one worker process per file, in either shape of mie/worker.hpp). A test
 // tool, not a product program.
 //
-//   mie-worker-run --worker PROGRAM --corpus DIR --out FILE.jsonl --rules DIR
-//                  --reputation FILE --scoring FILE [--no-reputation] [--details FILE.jsonl]
+//   mie-worker-run --worker PROGRAM --corpus DIR --out FILE.jsonl
+//                  (--rules DIR --reputation FILE --scoring FILE | --release-data DIR)
+//                  [--no-reputation] [--details FILE.jsonl]
 //                  [--log FILE.jsonl] [--wall SECONDS] [--memory BYTES]
 //                  [--pool N|proposed] [--max-age SECONDS] [--idle-before-first SECONDS]
 //                  [--reload-after RELATIVE/PATH] [--refill-after-answer|--refill-during-scan]
 //                  [--test-fault RELATIVE/PATH=KIND]... [--unconfined] [--allow-weaker]
 //                  [--test-second-hand-over] [--test-die-waiting N] [--test-die-waiting-from K]
 //   mie-worker-run --sid
+//
+// --release-data DIR: the data a RELEASE starts with (scoring.json, reputation.json, rules/,
+// trusted_publishers.json, trust/authenticode_roots.pem), read through load_release_config: exactly
+// the pinned stage-1 data of this build, the publisher cap included, as the service does. The
+// corpus runs' AFTER side uses it; the parity BEFORE side gives --rules/--reputation/--scoring.
 //
 // --pool 0 (the default) is one worker STARTED per file (shape A, today's shipped shape);
 // --pool N > 0 keeps up to N PRE-STARTED one-shot workers (shape B, reviewer's ruling M-13);
@@ -90,8 +96,9 @@ std::string line_of(const json& record) {
 }
 
 void usage() {
-    std::fputs("usage: mie-worker-run --worker PROGRAM --corpus DIR --out FILE.jsonl --rules DIR --reputation FILE\n"
-               "                      --scoring FILE [--no-reputation] [--details FILE.jsonl] [--log FILE.jsonl]\n"
+    std::fputs("usage: mie-worker-run --worker PROGRAM --corpus DIR --out FILE.jsonl\n"
+               "                      (--rules DIR --reputation FILE --scoring FILE | --release-data DIR)\n"
+               "                      [--no-reputation] [--details FILE.jsonl] [--log FILE.jsonl]\n"
                "                      [--wall SECONDS] [--memory BYTES] [--test-fault PATH=KIND]... [--unconfined]\n"
                "                      [--allow-weaker] [--pool N|proposed] [--max-age SECONDS]\n"
                "                      [--idle-before-first SECONDS] [--reload-after PATH] [--test-second-hand-over]\n"
@@ -104,6 +111,7 @@ void usage() {
 
 int main(int argc, char** argv) {
     std::string worker, corpus, out_path, rules_dir, reputation_path, scoring_path, details_path, log_path;
+    std::string release_data;
     std::string wall_text, memory_text;
     std::map<std::string, std::string> faults;
     bool use_reputation = true;
@@ -139,6 +147,8 @@ int main(int argc, char** argv) {
             ok = value(reputation_path);
         } else if (arg == "--scoring") {
             ok = value(scoring_path);
+        } else if (arg == "--release-data") {
+            ok = value(release_data);
         } else if (arg == "--details") {
             ok = value(details_path);
         } else if (arg == "--log") {
@@ -187,15 +197,20 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (worker.empty() || corpus.empty() || out_path.empty() || rules_dir.empty() || reputation_path.empty() ||
-        scoring_path.empty()) {
+    const bool separate = !rules_dir.empty() || !reputation_path.empty() || !scoring_path.empty();
+    if (worker.empty() || corpus.empty() || out_path.empty() || separate == !release_data.empty() ||
+        (separate && (rules_dir.empty() || reputation_path.empty() || scoring_path.empty()))) {
         usage();
         return 2;
     }
 
     mie::worker::Config config;
     std::string error;
-    if (!mie::worker::load_config(scoring_path, reputation_path, rules_dir, config, error)) {
+    const auto load = [&](mie::worker::Config& into) {
+        return release_data.empty() ? mie::worker::load_config(scoring_path, reputation_path, rules_dir, into, error)
+                                    : mie::worker::load_release_config(release_data, into, error);
+    };
+    if (!load(config)) {
         std::fprintf(stderr, "mie-worker-run: %s\n", error.c_str());
         return 2;
     }
@@ -293,7 +308,13 @@ int main(int argc, char** argv) {
         {"rules", description.rule_files},
         {"rules_sha256", description.rules_sha256},
         {"options", json{{"use_reputation", use_reputation}, {"reputation_sha256", reputation_sha256}}},
-        {"signature_checking", "none: every signature is unavailable"},  // as mie-parity-run says it
+        {"signature_checking", initial_config.roots_pem.empty() ? "none: every signature is unavailable"
+                                                        : "the publisher cap with the pinned roots and list (release data)"},
+        // Which data this run measured (reviewer's B-4737: each step's record names its profile by hash).
+        {"scoring_sha256", mie::sha256_hex(std::span<const std::uint8_t>(
+                               reinterpret_cast<const std::uint8_t*>(initial_config.scoring_json.data()),
+                               initial_config.scoring_json.size()))},
+        {"release_data", !release_data.empty()},
         // Reviewer's condition 6 of M-13: pool size and age in the result header. (compare.py
         // --identical leaves header lines out; worker_cases compares the headers itself.)
         {"worker_pool",
@@ -475,7 +496,7 @@ int main(int argc, char** argv) {
         if (!reload_after.empty() && relative == reload_after) {
             // Reviewer's condition 5 of M-13: the configuration changes; waiting workers end.
             mie::worker::Config again;
-            if (!mie::worker::load_config(scoring_path, reputation_path, rules_dir, again, error)) {
+            if (!load(again)) {
                 std::fprintf(stderr, "mie-worker-run: %s\n", error.c_str());
                 return 2;
             }
