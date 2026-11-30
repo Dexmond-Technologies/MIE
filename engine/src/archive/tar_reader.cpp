@@ -628,7 +628,6 @@ struct Opened {
     std::optional<std::string> ceiling;
 };
 
-constexpr const char* kLzmaCeiling = "LZMA dictionary over the memory limit";  // codec.cpp's text
 
 // TarFile.open(path) (1843-1900): gzip, bzip2, xz, then the file as it is. gzopen turns an
 // OSError into ReadError, bz2open an OSError or EOFError, xzopen an LZMAError or EOFError
@@ -646,7 +645,7 @@ std::optional<Opened> open_tar(Bytes file, const Options& options, Meter meter) 
         try {
             opened.first = opened.tar->next();
         } catch (const PyError& error) {
-            if (codec == Codec::Xz && error.type == "HardCeiling" && error.message == kLzmaCeiling) {
+            if (codec == Codec::Xz && is_lzma_ceiling(error)) {
                 ceiling = error.message;
                 continue;
             }
@@ -705,7 +704,7 @@ void extract_tar(Bytes file, Sink& sink) {
             // first call reads on from TarFile.offset like every later one (B-4522, input 125173).
             member = first && opened->first ? std::move(opened->first) : tar.next();
         } catch (const PyError& error) {
-            sink.reasons.push_back("tar header unreadable (" + error.type + ")");
+            sink.reasons.push_back("tar header unreadable (" + reason_type(error) + ")");
             stopped = true;
             break;
         }
@@ -745,7 +744,7 @@ void extract_tar(Bytes file, Sink& sink) {
                 }
             }
         } catch (const PyError& error) {
-            sink.reasons.push_back("member extraction failed: " + member->name + " (" + error.type + ")");
+            sink.reasons.push_back("member extraction failed: " + member->name + " (" + reason_type(error) + ")");
         }
     }
     if (!options.tar_bad_header_ends_silently && tar.bad_header()) {
@@ -763,7 +762,7 @@ void extract_tar(Bytes file, Sink& sink) {
                 sink.reasons.emplace_back("data after the last tar member");
             }
         } catch (const PyError& error) {
-            sink.reasons.push_back("tar end not readable (" + error.type + ")");
+            sink.reasons.push_back("tar end not readable (" + reason_type(error) + ")");
         }
     }
     // Read as a plain tar after the xz/lzma attempt stopped at the ceiling (B-4525): the members

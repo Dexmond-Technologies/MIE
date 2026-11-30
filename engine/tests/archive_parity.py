@@ -677,6 +677,134 @@ def kd1_explains(data, want, have):
 KD4_EXPECT = {}  # label of a "KD-4 check" case: (form, the number text with the white space)
 
 
+XZ_MAGIC = b'\xfd7zXZ\x00'
+
+
+def lzma_alone_header_ok(dictionary, size):
+    """The .lzma header check liblzma's auto decoder makes (it is picky there): a dictionary of 2^n
+    or 2^n + 2^(n-1), or UINT32_MAX; an uncompressed size unknown (all ones) or below 2^38."""
+    if size != 2 ** 64 - 1 and size >= 2 ** 38:
+        return False
+    if dictionary == 0xFFFFFFFF:
+        return True
+    d = dictionary - 1
+    for shift in (2, 3, 4, 8, 16):
+        d |= d >> shift
+    d = (d + 1) & 0xFFFFFFFF
+    return d == dictionary
+
+
+def declared_dictionary(head):
+    """The dictionary a .xz (first block's LZMA2 filter) or .lzma header at the start of `head`
+    declares, read from its bytes; None when no header liblzma's auto decoder would accept."""
+    if head.startswith(XZ_MAGIC):
+        if len(head) < 14:
+            return None
+        start, at = 12, 14
+        size = (head[start] + 1) * 4
+        flags = head[start + 1]
+
+        def varint(position):
+            value, shift = 0, 0
+            while position < start + size:
+                byte = head[position]
+                value |= (byte & 0x7F) << shift
+                position += 1
+                if not byte & 0x80:
+                    return value, position
+                shift += 7
+            return None, position
+        if flags & 0x40:
+            _, at = varint(at)
+        if flags & 0x80:
+            _, at = varint(at)
+        for _ in range((flags & 3) + 1):
+            filter_id, at = varint(at)
+            length, at = varint(at)
+            if filter_id is None or length is None or at + length > len(head):
+                return None
+            if filter_id == 0x21 and length == 1:
+                code = head[at]
+                return 0xFFFFFFFF if code == 40 else (2 | (code & 1)) << (code // 2 + 11)
+            at += length
+        return None
+    if head.startswith(b'LZIP'):  # the auto decoder's .lz branch: not read here, so never explained
+        return None
+    if len(head) < 13 or head[0] >= 225:
+        return None
+    dictionary, size = struct.unpack_from('<IQ', head, 1)
+    return dictionary if lzma_alone_header_ok(dictionary, size) else None
+
+
+CEILING_REASON = re.compile(r'\(HardCeiling(?::[^)]*)?\)|LZMA dictionary over the memory limit at offset \d+')
+CEILING_OFFSET = re.compile(r'LZMA dictionary over the memory limit at offset (\d+)')
+
+
+def is_ceiling_reason(reason):
+    """A HardCeiling reason of the LZMA limit only (reviewer B-4546): any other hard limit (entries,
+    produced bytes, header data) is not KD-1 and leaves a difference unexplained."""
+    return 'LZMA dictionary over the memory limit' in reason and bool(CEILING_REASON.search(reason))
+
+
+def lzma_streams(data):
+    """The .lzma/.xz streams of `data` in order, as LZMAFile reads them: [(offset, dictionary or
+    None)]. LZMADecompressor (FORMAT_AUTO, NO memory limit) only finds where each stream ends; each
+    dictionary is read from the header bytes at its offset (declared_dictionary). The walk stops at
+    a stream whose dictionary is over the limit (not decoded here), at one that does not decode, or
+    at the end of the data."""
+    streams, position = [], 0
+    while position < len(data):
+        head = data[position:]
+        dictionary = declared_dictionary(head)
+        streams.append((position, dictionary))
+        if dictionary is not None and dictionary > LZMA_LIMIT:
+            break
+        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
+        try:
+            decoder.decompress(head, max_length=1 << 20)
+            while not decoder.eof and not decoder.needs_input:
+                decoder.decompress(b'', max_length=1 << 20)
+        except lzma.LZMAError:
+            break
+        if not decoder.eof:
+            break
+        position = len(data) - len(decoder.unused_data)
+    return streams
+
+
+def kd1_compressed_explains(data, want, have):
+    """A sentence when the C++ view is EXACTLY KD-1 on the compressed-tar path, else None
+    (reviewer B-4519 step (b), accepted with conditions in B-4545). All must hold:
+      (1) the C++ view is the ceiling shape: an archive, not complete, every reason a HardCeiling
+          one, its members a prefix of the reference's (none, or the first ones);
+      (2) independently of both readers (lzma_streams), the file's streams, walked in order with no
+          memory limit, reach one whose header bytes declare a dictionary over the limit;
+      (4) that stream's offset is the offset the C++ reason names;
+      (5) is_archive differs, if at all, only as reference false / C++ true.
+    Every stream's offset and declared dictionary are printed in the sentence (6)."""
+    if not have or have.get('is_archive') is not True or have.get('complete') is not False:
+        return None
+    if want.get('is_archive') not in (True, False):
+        return None
+    reasons = [bytes.fromhex(r).decode('utf-8', 'replace') for r in have.get('reasons_hex', [])]
+    if not reasons or not all(is_ceiling_reason(r) for r in reasons):
+        return None
+    mine, theirs = have.get('members') or [], want.get('members') or []
+    if mine != theirs[:len(mine)]:
+        return None
+    named = {int(m.group(1)) for r in reasons for m in CEILING_OFFSET.finditer(r)}
+    if len(named) != 1:
+        return None
+    streams = lzma_streams(data)
+    over = [(at, d) for at, d in streams if d is not None and d > LZMA_LIMIT]
+    if not over or over[0][0] != next(iter(named)):
+        return None
+    walk = ', '.join(f'{at}: {d if d is not None else "no header"}' for at, d in streams)
+    return (f'stream at offset {over[0][0]} declares a dictionary of {over[0][1]} bytes > limit {LZMA_LIMIT}, '
+            f'the offset the engine names (streams walked, offset: dictionary: {walk}); the engine: '
+            + '; '.join(reasons))
+
+
 def kd4_explains(label, want, have):
     """A sentence when the C++ view is exactly KD-4's (ARCHIVE_SPEC.md section 9: a number with
     white space beyond ASCII is refused; Python's int() takes it), else None. The engine raises
@@ -781,31 +909,35 @@ def fixed_cases():
                                                member('after.txt') + END), 'fixed'
     yield 'tar_sparse_0_0_bad_numbytes_first', sparse_00(numbytes='2x0') + member('sparse00.bin') + member('after.txt') + END, 'fixed'
     yield 'tar_leading_zero_block_then_member', b'\x00' * 512 + member('a.txt') + END, 'fixed'
-    # Input 177714 (B-4519): a .lzma/.xz tar whose dictionary is over our 256 MiB limit must be "not
-    # fully scanned" with the HardCeiling reason, never "not an archive". Ceiling checks: both views
-    # are printed; equal views pass (e.g. both refuse a header), else the C++ view must be exactly
-    # "archive, not complete, no members, a (HardCeiling) reason" (ceiling_explains).
+    # Input 177714 (B-4519, B-4545): a .lzma/.xz tar is read up to a dictionary of exactly 256 MiB
+    # (compared field by field), and one over the limit is "not fully scanned" with the HardCeiling
+    # reason naming the stopped stream's offset: KD-1 checks, which must differ from the reference in
+    # exactly the KD-1 way (kd1_compressed_explains) and fail if equal.
     inner = member('a.txt') + END
-    # KD-1's boundary (B-4525): exactly 256 MiB must equal the reference, compared field by field.
     yield 'tar_lzma_alone_dictionary_256_mib', lzma_alone_with_dictionary(inner, LZMA_LIMIT), 'fixed'
     yield 'tar_xz_dictionary_256_mib', xz_with_dictionary_code(inner, 32), 'fixed'
-    for label, dictionary in (('256_mib_plus_1', LZMA_LIMIT + 1), ('384_mib', LZMA_LIMIT + LZMA_LIMIT // 2),
-                              ('2_gib', 2048 * MIB), ('uint32_max', 0xFFFFFFFF)):
-        yield f'tar_lzma_alone_dictionary_{label}', lzma_alone_with_dictionary(inner, dictionary), 'ceiling check'
+    yield 'tar_xz_bcj_x86_dictionary_256_mib', xz_with_dictionary_code(inner, 32, bcj_x86=True), 'fixed'
+    # 256 MiB + 1 is not a dictionary the .lzma header check accepts: both sides refuse the header
+    yield 'tar_lzma_alone_dictionary_256_mib_plus_1', lzma_alone_with_dictionary(inner, LZMA_LIMIT + 1), 'fixed'
+    for label, dictionary in (('384_mib', LZMA_LIMIT + LZMA_LIMIT // 2), ('2_gib', 2048 * MIB),
+                              ('uint32_max', 0xFFFFFFFF)):
+        yield f'tar_lzma_alone_dictionary_{label}', lzma_alone_with_dictionary(inner, dictionary), 'KD-1 check'
     for label, code in (('384_mib', 33), ('uint32_max', 40)):
-        yield f'tar_xz_dictionary_{label}', xz_with_dictionary_code(inner, code), 'ceiling check'
+        yield f'tar_xz_dictionary_{label}', xz_with_dictionary_code(inner, code), 'KD-1 check'
+    # Multi-stream: a two-stream .xz tar whose SECOND stream declares 384 MiB (B-4526), and a .lzma
+    # chain of empty streams whose fourth declares 2 GiB (the shape of default variant 02304, B-4545).
+    first_stream = lzma.compress(member('a.txt'), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32)
+    yield ('tar_xz_second_stream_over_limit', first_stream + xz_with_dictionary_code(member('b.txt') + END, 33),
+           'KD-1 check')
+    empty_alone = lzma.compress(b'', format=lzma.FORMAT_ALONE)
+    yield ('lzma_alone_empty_chain_fourth_over_limit',
+           empty_alone * 3 + lzma_alone_with_dictionary(b'', 2048 * MIB) + empty_alone, 'KD-1 check')
     # A PLAIN tar whose first 13 bytes (its first member's name) form an LZMA_Alone header with a
     # 2 GiB dictionary and an unknown size (B-4525): the reference decodes garbage, gets an error,
     # and opens it plain; the engine stops at the ceiling and must still open it plain. Same members
     # on both sides, and the HardCeiling reason in the engine's view only.
     lzma_like = b']' + struct.pack('<I', 2048 * MIB) + b'\xff' * 8
     yield 'tar_plain_named_like_lzma_alone', member(lzma_like, TEXT) + member('a.txt') + END, 'ceiling plain check'
-    # A two-stream .xz tar whose SECOND stream declares a 384 MiB dictionary (B-4526): the limit is
-    # no longer swallowed as the stream's end. The engine must give the first stream's members as
-    # the reference does, then stop at the ceiling: not complete, with a HardCeiling reason.
-    first_stream = lzma.compress(member('a.txt'), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32)
-    yield ('tar_xz_second_stream_over_limit', first_stream + xz_with_dictionary_code(member('b.txt') + END, 33),
-           'ceiling later check')
 
 
 def lzma_alone_with_dictionary(data, dictionary):
@@ -816,28 +948,38 @@ def lzma_alone_with_dictionary(data, dictionary):
     return bytes(out)
 
 
-def xz_with_dictionary_code(data, code):
+def xz_with_dictionary_code(data, code, bcj_x86=False):
     """data as a .xz stream whose first block's LZMA2 filter declares dictionary code `code`
-    (40 = UINT32_MAX, else (2 | code & 1) << (code // 2 + 11)); the block header's CRC32 is redone."""
-    out = bytearray(lzma.compress(data, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32))
+    (40 = UINT32_MAX, else (2 | code & 1) << (code // 2 + 11)), behind a BCJ x86 filter if
+    `bcj_x86`; made with a small dictionary, then the code patched and the block header's CRC32
+    redone."""
+    filters = ([{'id': lzma.FILTER_X86}] if bcj_x86 else []) + [{'id': lzma.FILTER_LZMA2, 'preset': 1}]
+    out = bytearray(lzma.compress(data, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32, filters=filters))
     start = 12                                   # after the stream header
     size = (out[start] + 1) * 4
-    at = start + 2
     flags = out[start + 1]
+    at = start + 2
 
-    def skip_varint(position):
-        while out[position] & 0x80:
-            position += 1
-        return position + 1
+    def varint(position):
+        value, shift = 0, 0
+        while True:
+            value |= (out[position] & 0x7F) << shift
+            if not out[position] & 0x80:
+                return value, position + 1
+            position, shift = position + 1, shift + 7
     if flags & 0x40:
-        at = skip_varint(at)                     # compressed size
+        _, at = varint(at)                       # compressed size
     if flags & 0x80:
-        at = skip_varint(at)                     # uncompressed size
-    if out[at] != 0x21 or out[at + 1] != 0x01:   # filter id LZMA2, one property byte
-        raise ValueError('unexpected xz block header')
-    out[at + 2] = code
-    struct.pack_into('<I', out, start + size - 4, zlib.crc32(bytes(out[start:start + size - 4])))
-    return bytes(out)
+        _, at = varint(at)                       # uncompressed size
+    for _ in range((flags & 3) + 1):
+        filter_id, at = varint(at)
+        length, at = varint(at)
+        if filter_id == 0x21 and length == 1:
+            out[at] = code
+            struct.pack_into('<I', out, start + size - 4, zlib.crc32(bytes(out[start:start + size - 4])))
+            return bytes(out)
+        at += length
+    raise ValueError('no LZMA2 filter in the xz block header')
 
 
 def ceiling_explains(want, have, mode='stopped'):
@@ -856,7 +998,7 @@ def ceiling_explains(want, have, mode='stopped'):
     if any('MemoryError' in r for r in want_reasons):
         return None
     reasons = [bytes.fromhex(r).decode('utf-8', 'replace') for r in have.get('reasons_hex', [])]
-    ceiling = [r for r in reasons if '(HardCeiling)' in r]
+    ceiling = [r for r in reasons if is_ceiling_reason(r)]
     if mode == 'later':
         mine, theirs = have.get('members') or [], want.get('members') or []
         if (ceiling and have.get('complete') is False and have.get('is_archive') is True and mine
@@ -868,7 +1010,7 @@ def ceiling_explains(want, have, mode='stopped'):
     if plain:
         if (ceiling and have.get('complete') is False and have.get('is_archive') == want.get('is_archive')
                 and have.get('members') == want.get('members')
-                and [r for r in reasons if '(HardCeiling)' not in r] == want_reasons):
+                and [r for r in reasons if not is_ceiling_reason(r)] == want_reasons):
             return 'the same members as the reference, plus ' + '; '.join(ceiling)
         return None
     if (have.get('is_archive') is True and have.get('complete') is False and not have.get('members')
@@ -1071,7 +1213,8 @@ def main():
                     kd = note.split()[0]
                     if kd == 'KD-1':
                         with open(path, 'rb') as f:
-                            explained = kd1_explains(f.read(), want, have)
+                            data = f.read()
+                        explained = kd1_explains(data, want, have) or kd1_compressed_explains(data, want, have)
                     elif kd == 'ceiling':
                         # B-4519: both views are printed, whatever the outcome
                         print(f'CEILING CASE {name}\n      reference: {show(want)}\n      C++:       {show(have)}')
@@ -1089,7 +1232,8 @@ def main():
                 if different:
                     with open(path, 'rb') as f:
                         data = f.read()
-                    explained = None if kd1_check else kd1_explains(data, want, have)
+                    explained = None if kd1_check else (kd1_explains(data, want, have) or
+                                                          kd1_compressed_explains(data, want, have))
                     if explained:
                         # r-01's ruling of 2026-11-29: proven exactly by kd1_explains, listed every
                         # time with the input's SHA-256 and the dictionary size, not failing

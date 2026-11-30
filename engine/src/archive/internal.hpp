@@ -54,6 +54,18 @@ struct PyError {
     std::string type;
     std::string message;
 };
+
+// The LZMA hard ceiling's message (KD-1); on the .xz/.lzma tar path " at offset N" follows, N
+// being where the stopped stream begins in the compressed file (reviewer B-4545 (4)).
+inline constexpr const char* kLzmaCeiling = "LZMA dictionary over the memory limit";
+inline bool is_lzma_ceiling(const PyError& error) {
+    return error.type == "HardCeiling" && error.message.rfind(kLzmaCeiling, 0) == 0;
+}
+// The error part of a tar coverage reason: the type, as the reference writes it; for the LZMA
+// ceiling (never the reference's) also the message, so the reason names the stopped stream.
+inline std::string reason_type(const PyError& error) {
+    return is_lzma_ceiling(error) ? error.type + ": " + error.message : error.type;
+}
 bool is_os_error(const PyError& error);  // OSError or one of its subclasses
 [[noreturn]] void seek_too_far();    // what seek() raises for a position of 2^63 or more
 

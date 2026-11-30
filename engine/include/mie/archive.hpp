@@ -45,7 +45,7 @@ struct Options {
     std::uint64_t hard_produced_bytes = 4ull * 1024 * 1024 * 1024;  // bytes produced per Budget
     std::uint64_t hard_entries = 1u << 20;                 // zip directory entries, tar headers, sparse entries
     std::uint64_t hard_header_data_bytes = 16u * 1024 * 1024;  // one pax or GNU long-name block
-    std::uint64_t lzma_memory_limit = 256ull * 1024 * 1024;    // liblzma decoder memory
+    std::uint64_t lzma_memory_limit = 256ull * 1024 * 1024;    // the largest LZMA dictionary decoded (KD-1)
 
     // Quirks of the reference, each a numbered difference in the shipped profile.
     // true: members that end up under the same file name are all scanned with the LAST
@@ -64,6 +64,16 @@ struct Options {
     // ("/tmp/dexmond_arc_XXXXXXXX"); it counts toward the 4095-byte path limit there.
     std::int64_t temp_dir_length = 25;
 };
+
+// The .xz/.lzma decoder's memory limit is lzma_memory_limit PLUS this allowance (reviewer B-4545):
+// liblzma's memlimit counts the decoder's own state on top of the dictionary, so exactly
+// lzma_memory_limit decodes, as it does on the zip path. Basis: lzma_memusage() measured at a 256
+// MiB dictionary by test_archive.cpp, which fails if the allowance is below it. No dictionary a
+// header can declare lies in (256 MiB, 256 MiB + allowance]: liblzma's .lzma header check accepts
+// only 2^n, 2^n + 2^(n-1) or UINT32_MAX (alone_decoder.c; archive_parity's 256 MiB + 1 case shows
+// the refusal), and an LZMA2 dictionary code gives (2 | c & 1) << (c / 2 + 11) or UINT32_MAX; the
+// next size above 256 MiB is 384 MiB on both.
+inline constexpr std::uint64_t kLzmaDecoderAllowance = 1024 * 1024;
 
 // The budget one top-level scan shares over all nesting levels (core.py:92-93).
 struct Budget {

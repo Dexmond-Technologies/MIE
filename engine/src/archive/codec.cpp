@@ -223,7 +223,10 @@ class LzmaDecompressor final : public PyDecompressor {
 public:
     // format=FORMAT_AUTO as lzma.LZMAFile uses it (.xz and .lzma), with a memory limit of ours.
     LzmaDecompressor(Meter meter, std::uint64_t memory_limit) : PyDecompressor(Flavor::Lzma, meter) {
-        check(lzma_auto_decoder(&stream_, memory_limit, LZMA_TELL_ANY_CHECK | LZMA_TELL_NO_CHECK));
+        // The limit is on the DICTIONARY (KD-1: exactly 256 MiB decodes, as on the zip path); the
+        // memlimit adds an allowance for the decoder's own state (archive.hpp, kLzmaDecoderAllowance;
+        // run 46330923788: exactly 256 MiB failed without it).
+        check(lzma_auto_decoder(&stream_, memory_limit + kLzmaDecoderAllowance, LZMA_TELL_ANY_CHECK | LZMA_TELL_NO_CHECK));
     }
     // format=FORMAT_RAW with one LZMA1 filter from its properties (zipfile.LZMADecompressor).
     LzmaDecompressor(Meter meter, std::uint64_t memory_limit, Bytes properties) : PyDecompressor(Flavor::Lzma, meter) {
@@ -232,7 +235,7 @@ public:
         const std::uint64_t dictionary = static_cast<const lzma_options_lzma*>(filters[0].options)->dict_size;
         const lzma_ret result = dictionary > memory_limit ? LZMA_MEMLIMIT_ERROR : lzma_raw_decoder(&stream_, filters);
         std::free(filters[0].options);
-        if (dictionary > memory_limit) throw PyError{"HardCeiling", "LZMA dictionary over the memory limit"};
+        if (dictionary > memory_limit) throw PyError{"HardCeiling", kLzmaCeiling};
         check(result);
     }
     ~LzmaDecompressor() override { lzma_end(&stream_); }
@@ -267,7 +270,7 @@ private:
                 // Only our own limit can give this: the reference's LZMAFile has none. So it is the
                 // hard ceiling (KD-1), never an LZMAError (reviewer B-4519): a .xz/.lzma tar stopped
                 // here is "not fully scanned", not "not a tar".
-                throw PyError{"HardCeiling", "LZMA dictionary over the memory limit"};
+                throw PyError{"HardCeiling", kLzmaCeiling};
             case LZMA_FORMAT_ERROR:
                 throw PyError{"LZMAError", "Input format not supported by decoder"};
             case LZMA_OPTIONS_ERROR:
@@ -336,8 +339,9 @@ public:
                 }
                 if (raw.empty()) break;
                 decoder_ = fresh();
+                stream_start_ = file_pos_ - raw.size();  // where this stream begins in the file
                 try {
-                    data = decoder_->decompress(raw, size);
+                    data = decompress(raw, size);
                 } catch (const PyError& error) {
                     if (codec_ == Codec::Bzip2 ? is_os_error(error) : error.type == "LZMAError") break;
                     throw;
@@ -348,7 +352,7 @@ public:
                     raw = file_read(kIoBuffer);
                     if (raw.empty()) throw PyError{"EOFError", kEndedEarly};
                 }
-                data = decoder_->decompress(raw, size);
+                data = decompress(raw, size);
             }
             if (!data.empty()) break;
         }
@@ -364,9 +368,21 @@ public:
         eof_ = false;
         pos = 0;
         decoder_ = fresh();
+        stream_start_ = 0;
     }
 
 private:
+    // The LZMA ceiling names the stream it stopped at (reviewer B-4545 (4)).
+    Buffer decompress(Bytes raw, std::uint64_t size) {
+        try {
+            return decoder_->decompress(raw, size);
+        } catch (const PyError& error) {
+            if (error.type == "HardCeiling" && error.message == kLzmaCeiling) {
+                throw PyError{"HardCeiling", std::string(kLzmaCeiling) + " at offset " + std::to_string(stream_start_)};
+            }
+            throw;
+        }
+    }
     std::unique_ptr<PyDecompressor> fresh() const {
         if (codec_ == Codec::Bzip2) return std::make_unique<Bz2Decompressor>(meter_);
         return std::make_unique<LzmaDecompressor>(meter_, lzma_limit_);
@@ -375,6 +391,7 @@ private:
     std::uint64_t lzma_limit_;
     std::unique_ptr<PyDecompressor> decoder_;
     bool eof_ = false;
+    std::uint64_t stream_start_ = 0;
 };
 
 // gzip.GzipFile: Lib/gzip.py:500-600, with _PaddedFile (Lib/gzip.py:83-121) below it.

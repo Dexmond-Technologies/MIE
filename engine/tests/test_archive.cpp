@@ -12,6 +12,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <lzma.h>
+
 #include "mie/archive.hpp"
 
 namespace {
@@ -119,4 +121,63 @@ TEST_CASE("tar: the same input, shipped profile: the member is scanned AND the b
     CHECK(names(e) == std::vector<std::string>{"after.txt"});
     CHECK(e.reasons == std::vector<std::string>{"invalid tar header at offset 0"});  // the pax header's offset
     CHECK_FALSE(e.complete);
+}
+
+// ---- the LZMA decoder's allowance (reviewer B-4545 (i) 1): liblzma's own figure, MEASURED -------
+// lzma_auto_decoder with a memlimit of exactly 256 MiB, a header declaring a 256 MiB dictionary:
+// MEMLIMIT, and lzma_memusage() then says what the decoder would need. The allowance must cover
+// what that is over the dictionary, for each path.
+namespace {
+
+constexpr std::uint64_t kLimit = 256ull * 1024 * 1024;
+
+std::uint64_t memusage_at_limit(const Bytes& head, const char* path) {
+    lzma_stream stream = LZMA_STREAM_INIT;
+    REQUIRE(lzma_auto_decoder(&stream, kLimit, 0) == LZMA_OK);
+    std::uint8_t out[64];
+    stream.next_in = head.data();
+    stream.avail_in = head.size();
+    stream.next_out = out;
+    stream.avail_out = sizeof out;
+    const lzma_ret result = lzma_code(&stream, LZMA_RUN);
+    const std::uint64_t usage = lzma_memusage(&stream);
+    lzma_end(&stream);
+    CHECK(result == LZMA_MEMLIMIT_ERROR);
+    std::printf("lzma_memusage at a 256 MiB dictionary, %s: %llu bytes, %llu over the dictionary; allowance %llu\n",
+                path, static_cast<unsigned long long>(usage), static_cast<unsigned long long>(usage - kLimit),
+                static_cast<unsigned long long>(mie::archive::kLzmaDecoderAllowance));
+    return usage;
+}
+
+void put32(Bytes& out, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+}
+
+// A .xz stream header (CRC32 check) and a first block header with the given filter flags bytes.
+Bytes xz_head(const Bytes& filters, std::uint8_t filter_count) {
+    Bytes out = {0xFD, '7', 'z', 'X', 'Z', 0x00, 0x00, 0x01};
+    put32(out, lzma_crc32(out.data() + 6, 2, 0));
+    Bytes block = {0x00, static_cast<std::uint8_t>(filter_count - 1)};
+    block.insert(block.end(), filters.begin(), filters.end());
+    while ((block.size() + 4) % 4 != 0) block.push_back(0);
+    block[0] = static_cast<std::uint8_t>((block.size() + 4) / 4 - 1);
+    put32(block, lzma_crc32(block.data(), block.size(), 0));
+    out.insert(out.end(), block.begin(), block.end());
+    out.resize(out.size() + 16, 0);  // the start of the compressed data
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("lzma: the decoder's allowance covers liblzma's own state at a 256 MiB dictionary") {
+    Bytes alone = {0x5D};
+    put32(alone, static_cast<std::uint32_t>(kLimit));
+    alone.insert(alone.end(), 8, 0xFF);  // uncompressed size unknown
+    alone.resize(alone.size() + 16, 0);
+    const std::uint64_t over_alone = memusage_at_limit(alone, ".lzma") - kLimit;
+    const std::uint64_t over_xz = memusage_at_limit(xz_head({0x21, 0x01, 32}, 1), ".xz LZMA2") - kLimit;
+    const std::uint64_t over_bcj = memusage_at_limit(xz_head({0x04, 0x00, 0x21, 0x01, 32}, 2), ".xz BCJ x86 + LZMA2") - kLimit;
+    CHECK(mie::archive::kLzmaDecoderAllowance >= over_alone);
+    CHECK(mie::archive::kLzmaDecoderAllowance >= over_xz);
+    CHECK(mie::archive::kLzmaDecoderAllowance >= over_bcj);
 }
