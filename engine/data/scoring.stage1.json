@@ -99,7 +99,7 @@
     "d14_overlay": true,
     "d12_verified_certificate_only": true,
     "signature": {
-      "verify_every_entry": false,
+      "verify_every_entry": true,
       "accept_unread_fields": false,
       "signer_by_second_lookup": false,
       "accept_long_lengths": false,

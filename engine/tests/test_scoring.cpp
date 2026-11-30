@@ -264,7 +264,7 @@ TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, D-1 o
     REQUIRE(s.switches.d6_protected_eicar);                     // D-6: switched on (its step)
     REQUIRE(s.switches.d14_overlay);                            // D-14: switched on (its step)
     REQUIRE(s.switches.d12_verified_certificate_only);          // D-12: switched on (its step)
-    REQUIRE_FALSE(s.switches.signature.verify_every_entry);     // D-13: its own step
+    REQUIRE(s.switches.signature.verify_every_entry);           // D-13: switched on (its step)
     REQUIRE_FALSE(s.switches.signature.accept_unread_fields);   // D-17..D-23: the shipped cap's strict checks
     REQUIRE_FALSE(s.switches.signature.signer_by_second_lookup);
     REQUIRE_FALSE(s.switches.signature.accept_long_lengths);

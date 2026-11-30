@@ -431,6 +431,10 @@ def build_cases():
     # D-12: 8 KiB of high-entropy bytes after the section, then the certificate table (the digest
     # covers the 8 KiB). Kept apart from the named cases.
     EXTRA['d12_signed'] = signed(make_pe() + d12_noise(8192), leaf, [inter])
+    # D-13: the same image with a good first entry and a second entry signed under an untrusted root.
+    d13_image = make_pe() + d12_noise(8192)
+    EXTRA['d13_two_entries'] = attach(d13_image, [authenticode_blob(d13_image, leaf, [inter]),
+                                                  authenticode_blob(d13_image, untrusted_leaf, [other_inter, other_root])])
     add('valid_sha256', good, 'valid', True)
     add('valid_sha1_digest', signed(pe, leaf, [inter], digest='sha1'), 'valid', True)
     add('valid_pe32', signed(pe32, leaf, [inter]), 'valid', True)
@@ -1101,6 +1105,59 @@ def d12_part(signed_pe, tmp, roots_path, pinned, policy_path):
     return hard
 
 
+def d13_part(two_entries, tmp, roots_path, pinned, policy_path):
+    """D-13 (design N-2) through the release data: a table whose first entry verifies and whose second
+    is signed under an untrusted root. Stage 1 verifies every entry: no cap, and (D-12) the table is
+    not cut from the overlay entropy, so the whole overlay is measured; REQUIRED on every system.
+    The parity table verifies the first entry only and has no second check: capped, REQUIRED. A
+    stage 1 table with only D-13 off: capped and the table cut (8192), the gap D-13 closes (Linux
+    REQUIRED, Windows printed: WinVerifyTrust does not know the test root)."""
+    hard = []
+    print('--- D-13: every certificate-table entry verified, through the release data ---')
+    if not PARITY_RUN or two_entries is None:
+        print('NOT RUN  D-13: mie-parity-run not given (not the ctest run of a rules build)')
+        return hard
+    corpus = os.path.join(tmp, 'd13')
+    os.mkdir(corpus)
+    with open(os.path.join(corpus, 'two_entries.exe'), 'wb') as f:
+        f.write(two_entries)
+    whole = len(two_entries) - 0x400
+    data_dir = os.path.join(REPO, 'engine', 'data')
+    with open(os.path.join(data_dir, 'scoring.stage1.json'), encoding='utf-8') as f:
+        without_d13 = json.load(f)
+    without_d13['switches']['signature']['verify_every_entry'] = False
+    without_path = os.path.join(tmp, 'scoring.stage1-without-d13.json')
+    with open(without_path, 'w', encoding='utf-8') as f:
+        json.dump(without_d13, f)
+    seen = {}
+    for label, table, rules_dir in (
+            ('stage1', os.path.join(data_dir, 'scoring.stage1.json'), os.path.join(data_dir, 'rules-stage1')),
+            ('without_d13', without_path, os.path.join(data_dir, 'rules-stage1')),
+            ('parity', os.path.join(data_dir, 'scoring.reference.json'), os.path.join(REPO, 'rules'))):
+        out, details = os.path.join(tmp, f'd13-{label}.jsonl'), os.path.join(tmp, f'd13-{label}.details.jsonl')
+        done = subprocess.run([PARITY_RUN, '--corpus', corpus, '--out', out, '--details', details, '--rules', rules_dir,
+                               '--reputation', os.path.join(REPO, 'data', 'reputation.json'), '--scoring', table,
+                               '--signature-roots', roots_path, '--signature-pin', pinned,
+                               '--signature-policy', policy_path], capture_output=True, timeout=900)
+        if done.returncode != 0:
+            return [f'D-13: mie-parity-run ({label}) failed: {done.stderr[-400:]!r}']
+        with open(details, encoding='utf-8') as f:
+            record = json.loads(next(x for x in f if x.strip()))
+        found = [x['description'] for x in record['findings'] if x['category'] == 'overlay_high_entropy']
+        size = int(found[0].split('PE overlay (', 1)[1].split(' bytes', 1)[0]) if found else None
+        seen[label] = (any(x['category'] == 'signature_cap' for x in record['findings']), size)
+    print(f'D-13 (cap, overlay measured; whole overlay {whole}): {seen}')
+    required = [('stage1', (False, whole)), ('parity', (True, None))]
+    if os.name != 'nt':
+        required.append(('without_d13', (True, 8192)))
+    for label, want in required:
+        ok = seen.get(label) == want
+        print(f"{'PASS' if ok else 'FAIL'}  D-13 {label}: (cap, overlay measured) {seen.get(label)}, expected {want}")
+        if not ok:
+            hard.append(f'D-13 {label}: {seen.get(label)} != {want}')
+    return hard
+
+
 def d5_big_part(big, tmp, roots_path, pinned, policy_path):
     """D-5 (reviewer's §25.2): a test-signed allowed program of over 32 MiB is checked and capped by
     the engine with the stage 1 table, and not checked with the parity table (the reference's skip).
@@ -1440,6 +1497,7 @@ def main():
         hard.extend(d24_part(dict(inputs)['valid_sha256'], tmp, roots_path, pinned, policy_path))
         hard.extend(d5_big_part(EXTRA.get('big_signed'), tmp, roots_path, pinned, policy_path))
         hard.extend(d12_part(EXTRA.get('d12_signed'), tmp, roots_path, pinned, policy_path))
+        hard.extend(d13_part(EXTRA.get('d13_two_entries'), tmp, roots_path, pinned, policy_path))
 
     print(f'seed {SEED}; named cases {len(cases)}; damaged variants {len(variants)}')
     print('reference statuses over all inputs:', json.dumps(counts, sort_keys=True))
