@@ -307,6 +307,9 @@ public:
 
     void set_test_fault(const std::string& fault) { options_.test_fault = fault; }
     std::uint64_t workers_started() const { return workers_started_; }
+    // True once a worker has described itself; describe() then returns at once (used by the
+    // service to make its first worker ready from its own loop, without blocking).
+    bool described() const { return described_; }
     std::uint64_t generation() const { return generation_; }
     const HostOptions& options() const { return options_; }
 

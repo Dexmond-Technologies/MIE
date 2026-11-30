@@ -271,8 +271,12 @@ int scan(Client& client, const std::string& target_text, bool as_json) {
             std::error_code entry_error;
             const fs::file_status entry_status = it->symlink_status(entry_error);
             if (!entry_error && fs::is_directory(entry_status)) {
-                continue;  // walked into; a link to a folder is not a folder here and goes to the service
+                continue;  // a real folder: walked into
             }
+            // Anything else is never walked into, whatever the library would do with it: a link
+            // to a folder, or a Windows junction, goes to the service, which reports it as not
+            // scanned.
+            it.disable_recursion_pending();
             scan_one(client, it->path(), as_json, tally);
             if (tally.not_asked > 0 && client.failure_exit != 5) {
                 break;  // the service is not there: no point asking about the rest

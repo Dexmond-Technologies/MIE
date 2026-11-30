@@ -3,9 +3,11 @@
 // It owns the local channel (no network listener) and enforces single instance. At start it
 // reads the release's data (data/ next to the programs, or --data DIR) through
 // worker::load_release_config and REFUSES TO START unless those bytes are exactly the data
-// pinned into this build (mie/data_pins.hpp). It never parses an untrusted file itself: every
-// scan runs in a confined mie-worker (worker::Host, pre-started one-shot workers, M-13), which
-// gets the checked Config's strings, never a path to the data.
+// pinned into this build (mie/data_pins.hpp). Then it listens, and answers ping and status at
+// once (engine "starting") while its own loop makes the first worker ready. It never
+// parses an untrusted file itself: every scan runs in a confined mie-worker (worker::Host,
+// pre-started one-shot workers, M-13), which gets the checked Config's strings, never a path to
+// the data.
 //
 // Operations: ping, status, shutdown, scan {"path": absolute path} (INTERFACES.md section 3).
 #include <atomic>
@@ -50,6 +52,11 @@ constexpr int kExitNoProgramFolder = 8;
 
 // Longest path text accepted in a scan request (Windows' own limit for wide paths).
 constexpr std::size_t kMaxPathText = 32767;
+// A scan asked for while the engine is still starting waits at most this long for it.
+constexpr auto kWaitForStart = std::chrono::seconds(120);
+// How long the loop lets the first worker take before describe() is asked to decide (it then
+// waits at most the worker host's own ready time-out).
+constexpr auto kStartPatience = std::chrono::seconds(30);
 
 long current_pid() {
 #ifdef _WIN32
@@ -86,15 +93,62 @@ std::string utf8_of(const fs::path& path) {
     return std::string(text.begin(), text.end());
 }
 
-// The scan engine as the service holds it.
+enum class EngineState { Starting, Ready, Unavailable };
+
+// The scan engine as the service holds it. Everything runs on the main thread: on Linux a
+// worker is bound to the thread that started it (PR_SET_PDEATHSIG), so no other thread may
+// start one.
 struct ScanEngine {
     std::unique_ptr<mie::worker::Host> host;
     mie::worker::Description description;
-    bool usable = false;
     std::string why_unusable;  // printable, for status and for a refused scan
+    EngineState state = EngineState::Starting;
+    std::chrono::steady_clock::time_point started_at = std::chrono::steady_clock::now();
+
+    EngineState settled() const { return state; }
+    bool usable() const { return state == EngineState::Ready; }
 };
 
+// While starting: lets the worker host advance (never waiting) and, once a worker has described
+// itself (or the patience is over), takes the description. Afterwards: keeps the pool filled.
+void advance(ScanEngine& engine) {
+    if (engine.state != EngineState::Starting) {
+        engine.host->maintain();
+        return;
+    }
+    engine.host->maintain();
+    if (!engine.host->described() && std::chrono::steady_clock::now() - engine.started_at < kStartPatience) {
+        return;
+    }
+    std::string error;
+    if (engine.host->describe(engine.description, error)) {
+        if (engine.description.usable) {
+            engine.state = EngineState::Ready;
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                                  engine.started_at);
+            std::fprintf(stderr, "mie-service: scan engine ready after %lld ms\n", static_cast<long long>(ms.count()));
+            return;
+        }
+        engine.why_unusable = mie::worker::printable(engine.description.why_unusable);
+    } else {
+        engine.why_unusable = mie::worker::printable(error);
+    }
+    engine.state = EngineState::Unavailable;
+    std::fprintf(stderr, "mie-service: the scan engine is not available: %s\n", engine.why_unusable.c_str());
+}
+
+const char* engine_text(EngineState state) {
+    switch (state) {
+        case EngineState::Starting: return "starting";
+        case EngineState::Ready: return "ready";
+        case EngineState::Unavailable: return "unavailable";
+    }
+    return "unavailable";
+}
+
 json status_body(const ScanEngine& engine) {
+    const EngineState state = engine.settled();
+    const bool ready = state == EngineState::Ready;
     return json{
         {"ok", true},
         {"service", "mie-service"},
@@ -102,12 +156,12 @@ json status_body(const ScanEngine& engine) {
         {"protocol", mie::channel::kProtocolVersion},
         {"result_schema", mie::kResultSchemaVersion},
         {"pid", current_pid()},
-        {"engine", engine.usable ? "ready" : "unavailable"},
-        {"engine_detail", engine.usable ? std::string() : engine.why_unusable},
+        {"engine", engine_text(state)},
+        {"engine_detail", state == EngineState::Unavailable ? engine.why_unusable : std::string()},
         {"monitoring", false},
-        {"rules", engine.usable ? mie::to_string(engine.description.rules_state) : "OFF"},
-        {"profile", engine.usable ? engine.description.profile : std::string()},
-        {"rules_sha256", engine.usable ? engine.description.rules_sha256 : std::string()},
+        {"rules", ready ? mie::to_string(engine.description.rules_state) : "OFF"},
+        {"profile", ready ? engine.description.profile : std::string()},
+        {"rules_sha256", ready ? engine.description.rules_sha256 : std::string()},
         {"reputation_sha256", std::string(mie::data::pinned_sha256("reputation.json"))},
     };
 }
@@ -166,9 +220,19 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine) {
         } else if (request.op == "scan") {
             fs::path path;
             std::string error_code;
+            const auto waited_from = std::chrono::steady_clock::now();
+            while (engine.settled() == EngineState::Starting && !g_stop.load() &&
+                   std::chrono::steady_clock::now() - waited_from < kWaitForStart) {
+                advance(engine);
+                if (engine.settled() == EngineState::Starting) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            }
             if (!requested_path(request.body, path, error_code)) {
                 response.body = json{{"ok", false}, {"error", error_code}};
-            } else if (!engine.usable) {
+            } else if (engine.settled() == EngineState::Starting) {
+                response.body = json{{"ok", false}, {"error", "engine_starting"}};
+            } else if (!engine.usable()) {
                 response.body = json{{"ok", false}, {"error", "engine_unavailable"}, {"detail", engine.why_unusable}};
             } else {
                 const mie::worker::JobOutcome outcome = engine.host->scan_file(path);
@@ -195,7 +259,7 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine) {
             // retired and its replacement started.
             engine.host->after_delivery();
         }
-        engine.host->maintain();
+        advance(engine);
         if (!sent) {
             return;
         }
@@ -286,8 +350,9 @@ int main(int argc, char** argv) {
         return kExitUsage;
     }
 
-    // The scan engine: pre-started, confined one-shot workers (M-13). If no worker can be
-    // made ready, the service still runs and says why (status, and every scan request).
+    // The scan engine: pre-started, confined one-shot workers (M-13), made ready by the main
+    // loop (advance) so that ping and status are answered at once. If no worker can be made
+    // ready, the service still runs and says why (status, and every scan request).
     ScanEngine engine;
     mie::worker::HostOptions host_options;
 #ifdef _WIN32
@@ -297,15 +362,8 @@ int main(int argc, char** argv) {
 #endif
     host_options.pool_size = mie::worker::proposed_pool_size();
     engine.host = std::make_unique<mie::worker::Host>(std::move(config), host_options);
-    if (engine.host->describe(engine.description, error)) {
-        engine.usable = engine.description.usable;
-        engine.why_unusable = engine.usable ? std::string() : mie::worker::printable(engine.description.why_unusable);
-    } else {
-        engine.why_unusable = mie::worker::printable(error);
-    }
-    if (!engine.usable) {
-        std::fprintf(stderr, "mie-service: the scan engine is not available: %s\n", engine.why_unusable.c_str());
-    }
+    engine.started_at = std::chrono::steady_clock::now();
+    advance(engine);
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
@@ -319,7 +377,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "mie-service: accept: %s\n", error.c_str());
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
-            engine.host->maintain();
+            advance(engine);
             continue;
         }
         serve(*connection, engine);

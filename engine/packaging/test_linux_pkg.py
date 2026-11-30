@@ -124,7 +124,7 @@ def run_normal_user_smoke(
     )
     try:
         ready = False
-        for _ in range(600):  # the service makes its first worker ready before it listens
+        for _ in range(600):
             ping = subprocess.run([str(mie_bin), "ping"], capture_output=True, text=True, timeout=10)
             if ping.returncode == 0:
                 body = json.loads(ping.stdout.strip())
@@ -138,10 +138,16 @@ def run_normal_user_smoke(
             err_s = svc.stderr.read().decode("utf-8", "replace") if svc.stderr and svc.poll() is not None else ""
             return False, f"mie-service failed to answer ping on default endpoint ({err_s})"
 
-        st = subprocess.run([str(mie_bin), "status"], capture_output=True, text=True, timeout=10)
-        if st.returncode != 0:
-            return False, f"mie status failed: rc={st.returncode} err={st.stderr}"
-        st_body = json.loads(st.stdout.strip())
+        st_body: dict = {}
+        waited = time.time()
+        while True:  # ping and status are answered at once; the engine is "starting" until a worker is ready
+            st = subprocess.run([str(mie_bin), "status"], capture_output=True, text=True, timeout=10)
+            if st.returncode != 0:
+                return False, f"mie status failed: rc={st.returncode} err={st.stderr}"
+            st_body = json.loads(st.stdout.strip())
+            if st_body.get("engine") != "starting" or time.time() - waited > 120:
+                break
+            time.sleep(0.1)
         if (
             st_body.get("ok") is not True
             or st_body.get("engine") != "ready"

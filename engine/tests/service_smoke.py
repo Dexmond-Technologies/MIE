@@ -142,24 +142,38 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
 
     service = subprocess.Popen([SERVICE, '--endpoint', endpoint, '--data', data], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
+    started = time.perf_counter()
     try:
         ready = False
-        for _ in range(600):  # the workers are started and made ready before the service listens
+        for _ in range(600):
             code, out, err = cli(endpoint, 'ping')
             if code == 0:
                 ready = True
                 break
             if service.poll() is not None:
                 break
-            time.sleep(0.1)
+            time.sleep(0.05)
+        # A measurement for A-8 (service ready within 2 s of start), not this test's pass line:
+        # it includes starting the command line each round and the runner's load.
+        print('MEASURED  first ping answered %.3f s after the service was started (this runner)' %
+              (time.perf_counter() - started), flush=True)
         check('service starts and answers ping', ready, f'(last exit {code}: {out} {err})')
 
         if ready:
             body = json.loads(out)
             check('ping answer is ok with pong', body.get('ok') is True and body.get('pong') is True, f'({body})')
 
-            code, out, err = cli(endpoint, 'status')
-            status = json.loads(out) if code == 0 else {}
+            # ping and status are answered at once; the engine says "starting" until its first
+            # worker is ready
+            status, waited = {}, time.perf_counter()
+            while time.perf_counter() - waited < 120:
+                code, out, err = cli(endpoint, 'status')
+                status = json.loads(out) if code == 0 else {}
+                if code != 0 or status.get('engine') != 'starting':
+                    break
+                time.sleep(0.05)
+            print('MEASURED  engine left "starting" %.3f s after the service was started (this runner)' %
+                  (time.perf_counter() - started), flush=True)
             check('status answers', code == 0, f'(exit {code}: {err})')
             check('status says the engine is ready, with the rules ON and the approved reputation list',
                   status.get('engine') == 'ready' and status.get('monitoring') is False and status.get('rules') == 'ON'
@@ -218,6 +232,39 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
                 names = sorted(os.path.basename(line.get('path', '')) for line in lines)
                 check('scan of a folder: one line per file, exit 2 (one MALICIOUS)',
                       code == 2 and names == ['eicar.com', 'plain.txt'], f'(exit {code}: {names} {err})')
+            # A-4: a junction (Windows) and a link to a folder are NOT SCANNED and never walked into.
+            walk = os.path.join(tmp, 'walk')
+            target = os.path.join(tmp, 'walk-target')
+            os.mkdir(walk)
+            os.mkdir(target)
+            with open(os.path.join(walk, 'a.txt'), 'wb') as f:
+                f.write(b'A plain text file with nothing in it worth a finding.\n' * 20)
+            with open(os.path.join(target, 'inside.txt'), 'wb') as f:
+                f.write(b'Reached only through a link or junction.\n' * 20)
+            expected = {'a.txt': 'CLEAN'}
+            if os.name == 'nt':
+                made = subprocess.run(['cmd', '/c', 'mklink', '/J', os.path.join(walk, 'junction'), target],
+                                      capture_output=True, timeout=60)
+                if made.returncode == 0:
+                    expected['junction'] = 'NOT SCANNED'
+                    code, out, err = cli(endpoint, 'scan', os.path.join(walk, 'junction'), timeout=180)
+                    check('scan of a junction: NOT SCANNED, exit 3', code == 3 and out.startswith('NOT SCANNED'),
+                          f'(exit {code}: {out} {err})')
+                else:
+                    print('NOT RUN  junction case: mklink /J failed: %r' % made.stdout[-200:])
+            try:
+                os.symlink(target, os.path.join(walk, 'folder-link'), target_is_directory=True)
+                expected['folder-link'] = 'NOT SCANNED'
+            except OSError as e:
+                print('NOT RUN  link-to-folder case: this system refused to make one (%s)' % e)
+            code, out, err = cli(endpoint, '--json', 'scan', walk, timeout=300)
+            lines = scan_lines(out) if code in (0, 1, 2, 3) else []
+            got = {os.path.basename(line.get('path', '')): line.get('label', '') for line in lines}
+            labels_ok = set(got) == set(expected) and all(got[k].startswith(v) for k, v in expected.items())
+            check('folder walk: links and junctions are reported NOT SCANNED and never walked into '
+                  '(inside.txt not reached)', labels_ok and 'inside.txt' not in got
+                  and code == (3 if len(expected) > 1 else 0), f'(exit {code}: {got} {err[:300]})')
+
             code, out, err = cli(endpoint, 'scan', timeout=30)
             check('mie scan without a path is a usage error with exit 3, never 2 (MALICIOUS)', code == 3,
                   f'(exit {code}: {err[:200]})')

@@ -462,7 +462,7 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
         cwd=str(install_dir),
     )
     ready = False
-    for _ in range(600):  # the service makes its first worker ready before it listens
+    for _ in range(600):
         ping = subprocess.run([str(mie_exe), "ping"], capture_output=True, text=True, env=env, timeout=10)
         if ping.returncode == 0:
             body = json.loads(ping.stdout.strip())
@@ -480,12 +480,18 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
             svc.wait(timeout=10)
         return False, f"mie-service did not answer ping on default endpoint ({out_s})", None
 
-    st = subprocess.run([str(mie_exe), "status"], capture_output=True, text=True, env=env, timeout=10)
-    if st.returncode != 0:
-        svc.kill()
-        svc.wait(timeout=10)
-        return False, f"mie status failed: rc={st.returncode} {st.stderr}", None
-    st_body = json.loads(st.stdout.strip())
+    st_body: dict = {}
+    waited = time.time()
+    while True:  # ping and status are answered at once; the engine is "starting" until a worker is ready
+        st = subprocess.run([str(mie_exe), "status"], capture_output=True, text=True, env=env, timeout=10)
+        if st.returncode != 0:
+            svc.kill()
+            svc.wait(timeout=10)
+            return False, f"mie status failed: rc={st.returncode} {st.stderr}", None
+        st_body = json.loads(st.stdout.strip())
+        if st_body.get("engine") != "starting" or time.time() - waited > 120:
+            break
+        time.sleep(0.1)
     if (
         st_body.get("ok") is not True
         or st_body.get("engine") != "ready"

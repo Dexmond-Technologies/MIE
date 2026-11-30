@@ -90,14 +90,27 @@ Operations of version 1:
 | op | built | request body | response body |
 |---|---|---|---|
 | `ping` | yes | none | `{"ok":true,"pong":true}` |
-| `status` | yes | none | `ok`, `service`, `version`, `protocol`, `result_schema`, `pid`, `engine` (`ready`, or `unavailable` when no worker could be made ready), `engine_detail` (why, when unavailable), `monitoring`, `rules` (`ON`, `DEGRADED`, `OFF`), `profile`, `rules_sha256` (both empty when unavailable), `reputation_sha256` (the reputation list pinned into this build) |
+| `status` | yes | none | `ok`, `service`, `version`, `protocol`, `result_schema`, `pid`, `engine` (`starting` until the first worker is ready, then `ready`, or `unavailable` when no worker could be made ready), `engine_detail` (why, when unavailable), `monitoring`, `rules` (`ON`, `DEGRADED`, `OFF`), `profile`, `rules_sha256` (both empty when unavailable), `reputation_sha256` (the reputation list pinned into this build) |
 | `shutdown` | yes | none | `{"ok":true,"stopping":true}` |
-| `scan` | yes (S4) | `{"path": text}`: exactly this field; UTF-8; an absolute path | `{"ok":true,"result":` a result in format 2 `}`. Refused: `{"ok":false,"error":E}` with E = `bad_request`, `bad_path` (empty, NUL, longer than 32,767 bytes), `path_not_absolute`, `engine_unavailable` (with `detail`), `answer_not_sent` (the result did not fit a frame). A path that cannot be opened as a regular file (missing, link, folder, device) is not an error: its result is `not_scanned` with the reason. |
+| `scan` | yes (S4) | `{"path": text}`: exactly this field; UTF-8; an absolute path | `{"ok":true,"result":` a result in format 2 `}`. Refused: `{"ok":false,"error":E}` with E = `bad_request`, `bad_path` (empty, NUL, longer than 32,767 bytes), `path_not_absolute`, `engine_starting` (still starting after 120 s), `engine_unavailable` (with `detail`), `answer_not_sent` (the result did not fit a frame). A path that cannot be opened as a regular file (missing, link, folder, device) is not an error: its result is `not_scanned` with the reason. |
 | `quarantine.list`, `quarantine.add`, `quarantine.restore`, `quarantine.delete` | no (reserved) | | |
 | `trusted.list`, `trusted.add`, `trusted.remove` | no (reserved) | | |
 | anything else | | | `{"ok":false,"error":"unknown_op"}` |
 
 Events (`type` = `event`, service to client) are reserved for scan progress and alerts.
+
+The service listens as soon as its data is checked and answers ping and status at once; its
+own loop then makes the first worker ready (status `starting` meanwhile; a scan asked for then
+waits for it, at most 120 s). It gives the first worker 30 s before asking the worker host to
+decide, which then waits at most its own ready time-out.
+
+Network and device paths (S4-3). The service opens the path it is given with the user's own
+rights, like any program of that user. On Windows a network path (`\\server\share\...`) is
+therefore read over the network by the operating system for the service; MIE itself makes no
+network connection, and the worker gets only the open handle (whether the confined worker's
+reads through that handle work for a network file is NOT MEASURED). A path that names a device or a
+pipe (`\\.\...`) is refused after it is opened, because it is not a regular file
+(`not_scanned`). On Linux a file on a network mount is read the same way.
 
 The service answers one request at a time; a scan holds the channel until its answer is sent
 (at most the worker's time limit plus waiting for a ready worker). It closes a connection that
