@@ -172,6 +172,7 @@ bool in_set(const std::vector<std::size_t>& set, std::size_t value) {
 pe::AnalysisOptions analysis_options_of(const EngineOptions& options) {
     pe::AnalysisOptions out;
     out.d3_imports = options.d3_imports;
+    out.d4_no_dll_zero_entry = options.d4_no_dll_zero_entry;
     out.d2_import_precision = options.d2_import_precision;
     return out;
 }

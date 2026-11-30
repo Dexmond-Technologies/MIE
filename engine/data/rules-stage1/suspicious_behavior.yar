@@ -57,6 +57,7 @@ rule AntiDebug_AntiVM_Strings
     meta:
         description = "Anti-debugging / anti-VM technique indicators"
         severity = "medium"
+        category = "imports"
         author = "DEXMOND MIE"
     strings:
         $d1 = "IsDebuggerPresent" ascii

@@ -99,6 +99,7 @@ PARITY_SWITCHES = {
     'd2_import_precision': False,
     'd3_imports': False,
     'd11_exact_api_positions': False,
+    'd4_no_dll_zero_entry': False,
     'signature': {
         'verify_every_entry': False,
         'accept_unread_fields': True,

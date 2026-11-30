@@ -88,7 +88,8 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
                                {"d1_fixed_b64_executable", &s.d1_fixed_b64_executable},
                                {"d2_import_precision", &s.d2_import_precision},
                                {"d3_imports", &s.d3_imports},
-                               {"d11_exact_api_positions", &s.d11_exact_api_positions}},
+                               {"d11_exact_api_positions", &s.d11_exact_api_positions},
+                               {"d4_no_dll_zero_entry", &s.d4_no_dll_zero_entry}},
                               error)) {
         return false;
     }

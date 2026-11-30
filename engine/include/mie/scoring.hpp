@@ -38,6 +38,7 @@ struct ProfileSwitches {
     bool d2_import_precision = false;          // D-2: keylog chain requires key-capture API; minor-only imports cap 25
     bool d3_imports = false;                   // D-3 (F-7, F-8, F-9)
     bool d11_exact_api_positions = false;      // D-11 (F-13)
+    bool d4_no_dll_zero_entry = false;         // D-4 (F-10)
     SignatureSwitches signature;
     bool operator==(const ProfileSwitches&) const = default;
 };

@@ -70,6 +70,8 @@ struct EngineOptions {
     bool d3_imports = false;
     // D-11 (F-13): a suspicious-API string match at an import-name span is dropped by position.
     bool d11_exact_api_positions = false;
+    // D-4 (F-10): no "entry point is zero" anomaly for a DLL.
+    bool d4_no_dll_zero_entry = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

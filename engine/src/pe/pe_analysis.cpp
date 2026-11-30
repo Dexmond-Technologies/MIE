@@ -538,7 +538,9 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
         }
         out.warnings.push_back("Writable and executable section(s): " + names);
     }
-    if (image.entry_point == 0) {
+    // D-4 (F-10, the fix branch's _check_anomalies): not for a DLL, whose entry point may be zero.
+    const bool dll = (image.characteristics & 0x2000) != 0;
+    if (image.entry_point == 0 && !(options.d4_no_dll_zero_entry && dll)) {
         out.warnings.emplace_back("Entry point is zero");
     }
     if (out.tls_callbacks) {

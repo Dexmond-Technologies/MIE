@@ -91,3 +91,27 @@ TEST_CASE("D-3: the parity view of these images equals the reference's view (no 
     REQUIRE(mie::pe::analyze_imports(img, kStage1).imports == mie::pe::stage1_imports(img));
     REQUIRE(mie::pe::stage1_imports(img).size() == 2);
 }
+
+// ---- D-4 (F-10): no "entry point is zero" anomaly for a DLL --------------------------------------
+
+namespace {
+
+bool warns_zero_entry(std::uint16_t characteristics, bool d4) {
+    mie::pe::Image img;
+    img.parsed = true;
+    img.entry_point = 0;
+    img.characteristics = characteristics;
+    mie::pe::AnalysisOptions options;
+    options.d4_no_dll_zero_entry = d4;
+    const auto analysis = mie::pe::analyze(img, {}, {}, options);
+    return std::find(analysis.warnings.begin(), analysis.warnings.end(), "Entry point is zero") != analysis.warnings.end();
+}
+
+}  // namespace
+
+TEST_CASE("D-4 F-10: a DLL with entry point zero is reported in parity only; an EXE in both", "[pe]") {
+    REQUIRE(warns_zero_entry(0x2002, false));        // DLL, parity
+    REQUIRE_FALSE(warns_zero_entry(0x2002, true));   // DLL, stage 1
+    REQUIRE(warns_zero_entry(0x0002, false));        // EXE, parity
+    REQUIRE(warns_zero_entry(0x0002, true));         // EXE, stage 1
+}
