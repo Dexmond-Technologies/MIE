@@ -15,6 +15,7 @@
 // Every block produced is charged to the Meter (hard ceiling).
 #include <algorithm>
 #include <cstdlib>
+#include <array>
 #include <cstring>
 #include <iterator>
 #include <optional>
@@ -227,6 +228,8 @@ public:
         // memlimit adds an allowance for the decoder's own state (archive.hpp, kLzmaDecoderAllowance;
         // run 46330923788: exactly 256 MiB failed without it).
         check(lzma_auto_decoder(&stream_, memory_limit + kLzmaDecoderAllowance, LZMA_TELL_ANY_CHECK | LZMA_TELL_NO_CHECK));
+        screen_ = true;
+        dictionary_limit_ = memory_limit;
     }
     // format=FORMAT_RAW with one LZMA1 filter from its properties (zipfile.LZMADecompressor).
     LzmaDecompressor(Meter meter, std::uint64_t memory_limit, Bytes properties) : PyDecompressor(Flavor::Lzma, meter) {
@@ -240,9 +243,88 @@ public:
     }
     ~LzmaDecompressor() override { lzma_end(&stream_); }
 
+    std::uint64_t memusage() const { return lzma_memusage(&stream_); }  // for the test of P-Z
+
 protected:
     Step code(const std::uint8_t* in, std::size_t in_size, std::uint8_t* out, std::size_t out_size,
               std::size_t& used, std::size_t& made) override {
+        if (!screen_) return run(in, in_size, out, out_size, used, made);
+        // The first bytes of the stream are held while they can still be a size-0 .lzma header with
+        // a dictionary over the limit (reviewer B-4590, P-Z); as soon as they cannot, or when all 13
+        // are in, they go to liblzma and so does the rest, exactly as in the file.
+        std::size_t taken = 0;
+        Screen verdict = screen();
+        while (verdict == Screen::Wait && taken < in_size) {
+            head_[head_size_++] = in[taken++];
+            verdict = screen();
+        }
+        if (verdict == Screen::Wait) {
+            used = taken;
+            made = 0;
+            return Step::Ok;
+        }
+        screen_ = false;
+        if (verdict == Screen::Substitute) {
+            // A stream that declares 0 bytes of output never uses its dictionary: liblzma gets the
+            // header with a 4 KiB dictionary instead, so it never sizes one over the limit. Only
+            // that field changes; every other byte is the file's.
+            for (std::size_t i = 0; i < 4; ++i) head_[1 + i] = static_cast<std::uint8_t>(kSubstituteDictionary >> (8 * i));
+        }
+        std::size_t head_used = 0, head_made = 0;
+        const Step head_step = run(head_.data(), head_size_, out, out_size, head_used, head_made);
+        if (head_used != head_size_ || head_step != Step::Ok) {  // a header gives no output and no end
+            throw PyError{"LZMAError", "Internal error"};
+        }
+        std::size_t rest_used = 0, rest_made = 0;
+        const Step step = taken < in_size || in_size == 0
+                              ? run(in + taken, in_size - taken, out + head_made, out_size - head_made, rest_used, rest_made)
+                              : Step::Ok;
+        used = taken + rest_used;
+        made = head_made + rest_made;
+        return step;
+    }
+
+private:
+    static constexpr std::uint32_t kSubstituteDictionary = 4096;
+    enum class Screen { Wait, Release, Substitute };
+
+    // Is what is held so far still the start of a .lzma (LZMA_Alone) header that liblzma's auto
+    // decoder accepts apart from the memory limit, with a dictionary over the limit and an
+    // uncompressed size of exactly 0? Release as soon as it cannot be.
+    Screen screen() const {
+        const std::size_t n = head_size_;
+        if (n >= 1) {
+            const unsigned props = head_[0];
+            if (props >= 225) return Screen::Release;  // also every .xz (0xFD)
+            const unsigned pb = props / 45, lp = (props - pb * 45) / 9, lc = props - pb * 45 - lp * 9;
+            if (lc + lp > 4) return Screen::Release;    // LZMA_LCLP_MAX
+        }
+        if (n >= 4 && head_[0] == 'L' && head_[1] == 'Z' && head_[2] == 'I' && head_[3] == 'P') return Screen::Release;
+        if (n >= 5) {
+            const std::uint32_t dictionary = static_cast<std::uint32_t>(head_[1]) | static_cast<std::uint32_t>(head_[2]) << 8 |
+                                             static_cast<std::uint32_t>(head_[3]) << 16 | static_cast<std::uint32_t>(head_[4]) << 24;
+            if (!picky_dictionary(dictionary) || dictionary <= dictionary_limit_) return Screen::Release;
+        }
+        for (std::size_t i = 5; i < n; ++i) {
+            if (head_[i] != 0) return Screen::Release;  // the size is not 0
+        }
+        return n == 13 ? Screen::Substitute : Screen::Wait;
+    }
+    // liblzma's .lzma header check in the auto decoder (alone_decoder.c, picky): 2^n or
+    // 2^n + 2^(n-1), or UINT32_MAX.
+    static bool picky_dictionary(std::uint32_t dictionary) {
+        if (dictionary == UINT32_MAX) return true;
+        std::uint32_t d = dictionary - 1;
+        d |= d >> 2;
+        d |= d >> 3;
+        d |= d >> 4;
+        d |= d >> 8;
+        d |= d >> 16;
+        ++d;
+        return d == dictionary;
+    }
+    Step run(const std::uint8_t* in, std::size_t in_size, std::uint8_t* out, std::size_t out_size, std::size_t& used,
+             std::size_t& made) {
         stream_.next_in = in;
         stream_.avail_in = in_size;
         stream_.next_out = out;
@@ -256,7 +338,6 @@ protected:
         return Step::Ok;
     }
 
-private:
     static void check(lzma_ret result) {  // _lzmamodule.c catch_lzma_error
         switch (result) {
             case LZMA_OK:
@@ -284,6 +365,10 @@ private:
         }
     }
     lzma_stream stream_ = LZMA_STREAM_INIT;
+    bool screen_ = false;  // the auto (.xz/.lzma) path only
+    std::uint64_t dictionary_limit_ = 0;
+    std::array<std::uint8_t, 13> head_{};  // the held start of the stream (a .lzma header is 13 bytes)
+    std::size_t head_size_ = 0;
 };
 
 // --- the raw readers below io.BufferedReader ---------------------------------------------------
@@ -621,6 +706,22 @@ private:
 };
 
 }  // namespace
+
+// For test_archive.cpp (B-4590, S1): decode `stream` with the .xz/.lzma path's decoder and report
+// liblzma's memory use afterwards, and how it ended ("end", "more input", or the error's type).
+std::uint64_t lzma_auto_memusage_for_test(Bytes stream, std::uint64_t memory_limit, std::string& ended) {
+    Budget budget;
+    Options options;
+    LzmaDecompressor decoder(Meter{&budget, &options}, memory_limit);
+    try {
+        decoder.decompress(stream, ~std::uint64_t{0});
+        ended = decoder.eof ? "end" : "more input";
+    } catch (const PyError& error) {
+        ended = error.type;
+    }
+    return decoder.memusage();
+}
+
 
 std::unique_ptr<PyFile> open_file(Codec codec, Bytes file, Meter meter) {
     if (codec == Codec::Plain) return std::make_unique<PlainFile>(file);

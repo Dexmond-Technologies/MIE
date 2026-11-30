@@ -17,6 +17,7 @@
 #include <lzma.h>
 
 #include "mie/archive.hpp"
+#include "../src/archive/internal.hpp"  // lzma_auto_memusage_for_test (P-Z, S1)
 
 namespace {
 
@@ -185,4 +186,41 @@ TEST_CASE("lzma: the decoder's allowance covers liblzma's own state at a 256 MiB
     CHECK(mie::archive::kLzmaDecoderAllowance >= over_alone);
     CHECK(mie::archive::kLzmaDecoderAllowance >= over_xz);
     CHECK(mie::archive::kLzmaDecoderAllowance >= over_bcj);
+}
+
+// ---- P-Z (reviewer B-4590, S1): a size-0 .lzma stream never makes liblzma size its dictionary ----
+// Through the engine's own .xz/.lzma decoder: a header declaring 2 GiB or UINT32_MAX with an
+// uncompressed size of 0, then the range coder's 5 bytes, ends as an empty stream, and liblzma's
+// memory use stays under the ceiling. The same dictionary with an UNKNOWN size stays the ceiling.
+namespace {
+
+Bytes alone_header(std::uint32_t dictionary, bool size_zero) {
+    Bytes out(13 + 5, 0);  // header, then the range coder's first 5 bytes (0x00 first)
+    out[0] = 0x5D;
+    store32(out, 1, dictionary);
+    if (!size_zero) std::fill(out.begin() + 5, out.begin() + 13, std::uint8_t{0xFF});
+    return out;
+}
+
+std::uint64_t engine_path_memusage(const Bytes& stream, std::string& ended) {
+    return mie::archive::detail::lzma_auto_memusage_for_test(std::span<const std::uint8_t>(stream), kLimit, ended);
+}
+
+}  // namespace
+
+TEST_CASE("lzma: a size-0 stream declaring a huge dictionary is decoded without it (P-Z, S1)") {
+    for (const std::uint32_t dictionary : {0x80000000u, 0xFFFFFFFFu}) {
+        std::string ended;
+        const std::uint64_t usage = engine_path_memusage(alone_header(dictionary, true), ended);
+        std::printf("P-Z size 0, declared dictionary %u: ended '%s', lzma_memusage %llu bytes (ceiling %llu)\n",
+                    static_cast<unsigned>(dictionary), ended.c_str(), static_cast<unsigned long long>(usage),
+                    static_cast<unsigned long long>(kLimit + mie::archive::kLzmaDecoderAllowance));
+        CHECK(ended == "end");
+        CHECK(usage <= kLimit + mie::archive::kLzmaDecoderAllowance);
+    }
+    std::string ended;
+    const std::uint64_t usage = engine_path_memusage(alone_header(0x80000000u, false), ended);
+    std::printf("P-Z unknown size, declared dictionary 2147483648: ended '%s', lzma_memusage %llu bytes\n", ended.c_str(),
+                static_cast<unsigned long long>(usage));
+    CHECK(ended == "HardCeiling");  // 177714's shape: still the ceiling
 }

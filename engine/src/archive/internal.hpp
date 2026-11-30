@@ -58,6 +58,9 @@ struct PyError {
 // The LZMA hard ceiling's message (KD-1); on the .xz/.lzma tar path " at offset N" follows, N
 // being where the stopped stream begins in the compressed file (reviewer B-4545 (4)).
 inline constexpr const char* kLzmaCeiling = "LZMA dictionary over the memory limit";
+// For test_archive.cpp only (codec.cpp): liblzma's memory use after decoding `stream` on the
+// .xz/.lzma path, and how the decoding ended.
+std::uint64_t lzma_auto_memusage_for_test(Bytes stream, std::uint64_t memory_limit, std::string& ended);
 inline bool is_lzma_ceiling(const PyError& error) {
     return error.type == "HardCeiling" && error.message.rfind(kLzmaCeiling, 0) == 0;
 }
