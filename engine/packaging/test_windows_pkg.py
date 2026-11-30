@@ -24,9 +24,12 @@ import time
 import winreg
 from pathlib import Path
 
+from cap_cases_windows import run_cap_cases
 from common_checks import (
     APPROVED_DATA_SHA256,
     APPROVED_REPUTATION_SHA256,
+    APPROVED_ROOTS_SHA256,
+    REPO_ROOT,
     WINDOWS_INSTALLER_PROGRAMS,
     check_licenses_and_notices,
     check_wording,
@@ -805,6 +808,15 @@ def main() -> int:
     # ---- P-10 (mie-worker AppContainer S-1-15-2-1 ACL & no forbidden test programs) --
     p10_ok, p10_detail = check_windows_worker_acl_and_forbidden(install_dir, stage_dir)
     record("P-10", "PASS" if p10_ok else "FAIL", p10_detail)
+
+    # ---- P-11 (the publisher cap through the installed worker; cap step 2) -----------
+    if running_svc is not None and running_svc.poll() is None:
+        probe = Path(os.environ.get("MIE_SIGNATURE_PROBE", "build-pkg/engine-build/Release/mie-signature-probe.exe"))
+        for case_id, status, detail in run_cap_cases(install_dir / "mie.exe", probe.resolve() if probe.is_file() else None,
+                                                     REPO_ROOT, APPROVED_ROOTS_SHA256, minimal_clean_env()):
+            record(case_id, status, detail)
+    else:
+        record("P-11", "NOT RUN", "the installed service is not running")
 
     # ---- P-4 (part 1: ticked default; part 2 tested after unticked reinstall) --------
     run_val = read_reg_values(winreg.HKEY_CURRENT_USER, RUN_KEY).get("Dexmond MIE", "")

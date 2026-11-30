@@ -111,7 +111,14 @@ jobs:
           "version=$($meta.version)" >> $env:GITHUB_OUTPUT
           "short_sha=$($meta.short_sha)" >> $env:GITHUB_OUTPUT
           "installer_name=$($meta.installer_name)" >> $env:GITHUB_OUTPUT
-      - name: Run Windows acceptance tests (P-1 to P-10)
+      - name: Build the in-process signature probe for the cap baseline (test only, after the installer, never packaged)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build build-pkg/engine-build --config Release --parallel 4 --target mie-signature-probe
+          $probe = Resolve-Path build-pkg/engine-build/Release/mie-signature-probe.exe
+          "MIE_SIGNATURE_PROBE=$probe" >> $env:GITHUB_ENV
+      - name: Run Windows acceptance tests (P-1 to P-11)
         shell: pwsh
         run: python engine/packaging/test_windows_pkg.py
       - name: Upload unsigned Windows test installer (7 days)
