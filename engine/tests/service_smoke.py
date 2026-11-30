@@ -285,13 +285,17 @@ with tempfile.TemporaryDirectory(prefix='mie-svc-') as tmp:
             lines = scan_lines(out) if code in (0, 1, 2, 3) else []
             high = [ln for ln in lines if str((ln.get('result') or {}).get('verdict', '')).startswith('MALICIOUS')
                     or ((ln.get('result') or {}).get('score') or 0) >= 30]
+            unanswered = [ln.get('path') for ln in lines if not isinstance(ln.get('result'), dict)]
+            judged = [ln for ln in lines if isinstance(ln.get('result'), dict) and ln['result'].get('state') == 'scanned']
             for ln in lines:
                 r = ln.get('result') or {}
                 if (r.get('score') or 0) > 0 or r.get('state') != 'scanned':
                     print('LISTED  own file %s: %s %s' % (ln.get('path'), ln.get('label'),
                                                           sorted({f.get('category') for f in r.get('findings', [])})))
-            check("MIE's own data folder: no file MALICIOUS or MEDIUM and above", bool(lines) and not high,
-                  f'({len(lines)} files; too high: {[(h.get("path"), h.get("label")) for h in high]})')
+            check("MIE's own data folder: every file answered, none MALICIOUS or MEDIUM and above",
+                  bool(lines) and not high and not unanswered and bool(judged),
+                  f'({len(lines)} files, {len(judged)} scanned; without an answer: {unanswered}; too high: '
+                  f'{[(h.get("path"), h.get("label")) for h in high]})')
 
             code, out, err = cli(endpoint, 'scan', timeout=30)
             check('mie scan without a path is a usage error with exit 3, never 2 (MALICIOUS)', code == 3,

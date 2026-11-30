@@ -44,9 +44,15 @@ def own_files_line(scan_lines: list[dict]) -> tuple[bool, str]:
     """The reviewer's line for MIE's own files (gates file §21.1, A-2's flag line): never MALICIOUS,
     never MEDIUM or above. Every LOW (and every file not fully scanned) is listed with its findings.
     `scan_lines` are `mie --json scan` lines."""
-    too_high, listed = [], []
+    too_high, listed, unanswered = [], [], []
+    scanned = 0
     for line in scan_lines:
-        result = line.get("result") or {}
+        result = line.get("result")
+        if not isinstance(result, dict):
+            # D2-S1: refused, or the service not asked: nothing was judged, so the line cannot pass.
+            unanswered.append(f"{line.get('path')}: {line.get('label')}")
+            continue
+        scanned += 1 if result.get("state") == "scanned" else 0
         score = result.get("score") or 0
         verdict = str(result.get("verdict") or "")
         categories = sorted({f.get("category") for f in result.get("findings", [])})
@@ -55,8 +61,9 @@ def own_files_line(scan_lines: list[dict]) -> tuple[bool, str]:
             too_high.append(entry)
         elif score > 0 or result.get("state") != "scanned":
             listed.append(entry)
-    ok = bool(scan_lines) and not too_high
-    return ok, (f"{len(scan_lines)} files; MEDIUM or above: {too_high}; LOW or not fully scanned (listed): {listed}")
+    ok = bool(scan_lines) and not too_high and not unanswered and scanned > 0
+    return ok, (f"{len(scan_lines)} files, {scanned} scanned; MEDIUM or above: {too_high}; without an answer: "
+                f"{unanswered}; LOW or not fully scanned (listed): {listed}")
 
 
 EXPECTED_FIXED_SENTENCES = {
