@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "mie/data_pins.hpp"
+#include "mie/rule_sources.hpp"
 
 namespace {
 
@@ -22,17 +23,16 @@ std::string read_file(const std::filesystem::path& path) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-// What the service would read from a staged data/ folder, built from the repository.
+// What the service would read from a staged data/ folder, built from the repository. The rule
+// files are chosen by the rules engine's own collector (S3-C1), not by a second listing here.
 std::map<std::string, std::string> repository_data() {
     std::map<std::string, std::string> files;
     files["scoring.json"] = read_file(kRepo / "engine" / "data" / "scoring.reference.json");
     files["reputation.json"] = read_file(kRepo / "data" / "reputation.json");
-    for (const auto& entry : std::filesystem::directory_iterator(kRepo / "rules")) {
-        const std::string name = entry.path().filename().string();
-        const std::string extension = entry.path().extension().string();
-        if (!entry.is_regular_file() || name == "auto_generated.yar") continue;
-        if (extension != ".yar" && extension != ".yara") continue;
-        files["rules/" + name] = read_file(entry.path());
+    for (const mie::rules::RuleSource& rule : mie::rules::collect_rule_sources(kRepo / "rules")) {
+        INFO(rule.file);
+        REQUIRE(rule.readable);
+        files["rules/" + rule.file] = rule.text;
     }
     return files;
 }

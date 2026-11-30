@@ -123,6 +123,27 @@ list(REMOVE_ITEM MIE_RULE_FILES "auto_generated.yar")
 if(NOT MIE_RULE_FILES)
   message(FATAL_ERROR "no rule file under ${MIE_REPO_ROOT_SLASHES}/rules: nothing to pin")
 endif()
+# The pinned rule files must be exactly what rules::collect_rule_sources loads (S3-C1). It also
+# loads files BELOW the top level (any folder except one named "proposed"), and of two files
+# with one name space it keeps one. Neither is pinned here, so either stops the configuration
+# instead of leaving a loaded rule file out of the release.
+file(GLOB_RECURSE MIE_ALL_RULE_FILES RELATIVE "${MIE_REPO_ROOT_SLASHES}/rules" CONFIGURE_DEPENDS
+     "${MIE_REPO_ROOT_SLASHES}/rules/*.yar" "${MIE_REPO_ROOT_SLASHES}/rules/*.yara")
+foreach(mie_rule IN LISTS MIE_ALL_RULE_FILES)
+  if(mie_rule MATCHES "/" AND NOT mie_rule MATCHES "(^|/)proposed/")
+    message(FATAL_ERROR "rules/${mie_rule}: the rules engine would load this file, but the release pins only "
+                        "top-level rule files; move it to the top level or into proposed/")
+  endif()
+endforeach()
+foreach(mie_rule IN LISTS MIE_RULE_FILES)
+  if(mie_rule MATCHES "\\.yara$")
+    string(REGEX REPLACE "\\.yara$" ".yar" mie_twin "${mie_rule}")
+    if(mie_twin IN_LIST MIE_RULE_FILES)
+      message(FATAL_ERROR "rules/${mie_rule} and rules/${mie_twin} share one name space; the rules engine keeps "
+                          "only one of them")
+    endif()
+  endif()
+endforeach()
 foreach(mie_rule IN LISTS MIE_RULE_FILES)
   mie_pin_data("rules/${mie_rule}" "rules/${mie_rule}")
 endforeach()
@@ -290,6 +311,11 @@ if(MIE_BUILD_TESTS)
   target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive LibLZMA::LibLZMA Catch2::Catch2WithMain Threads::Threads)
   target_compile_definitions(mie_tests PRIVATE "MIE_SCORING_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.reference.json\"")
   target_compile_definitions(mie_tests PRIVATE "MIE_REPO_ROOT_DIR=\"${MIE_REPO_ROOT_SLASHES}\"")
+  if(MIE_WITH_RULES)
+    # The release loader (S3-C2) lives with the worker host, which exists only with the rules engine.
+    target_sources(mie_tests PRIVATE tests/test_release_config.cpp)
+    target_link_libraries(mie_tests PRIVATE mie_worker_host)
+  endif()
   add_test(NAME unit COMMAND mie_tests)
 
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
