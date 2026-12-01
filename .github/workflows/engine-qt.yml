@@ -177,6 +177,11 @@ jobs:
       - name: Acceptance tests (Qt Test, offscreen)
         shell: pwsh
         run: ctest --test-dir build -C Release --verbose --output-on-failure --timeout 180
+      - name: Qt Test's own output (FAIL!, Loc, Totals)
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path build/mie_ui_tests.txt) { Get-Content build/mie_ui_tests.txt } else { Write-Host "no build/mie_ui_tests.txt" }
 
   sanitize:
     runs-on: ubuntu-latest
@@ -265,3 +270,7 @@ jobs:
           export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/.qt/$QT_VERSION/gcc_64/lib"
           export QT_PLUGIN_PATH="$GITHUB_WORKSPACE/.qt/$QT_VERSION/gcc_64/plugins"
           ctest --test-dir build --verbose --output-on-failure --timeout 300
+      - name: Qt Test's own output (FAIL!, Loc, Totals)
+        if: always()
+        run: |
+          if [ -f build/mie_ui_tests.txt ]; then cat build/mie_ui_tests.txt; else echo "no build/mie_ui_tests.txt"; fi

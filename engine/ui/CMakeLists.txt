@@ -111,7 +111,10 @@ if(MIE_UI_BUILD_TESTS)
     target_link_libraries(mie_ui_tests PRIVATE advapi32)
   endif()
 
-  add_test(NAME mie_ui_acceptance COMMAND mie_ui_tests)
+  # Qt Test's own messages (FAIL!, Loc, Totals) also go to a file: on the Windows runner they did not
+  # reach the job log, only the tests' own PASS lines did. The workflow prints the file afterwards.
+  add_test(NAME mie_ui_acceptance COMMAND mie_ui_tests -o mie_ui_tests.txt,txt -o -,txt
+           WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   set_tests_properties(mie_ui_acceptance PROPERTIES TIMEOUT 180)
   set_property(TEST mie_ui_acceptance PROPERTY ENVIRONMENT_MODIFICATION
     "QT_QPA_PLATFORM=set:offscreen"
