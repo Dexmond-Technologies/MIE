@@ -1107,6 +1107,24 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
         QVERIFY(spy.wait(5000));
         QCOMPARE(w.visibleStateSummaryText(), expected_msg);
         QVERIFY(w.stateDetailsBox()->isHidden());
+
+        // S5 adds "trusted_publishers_sha256" and "signature_check" (strings): understood; with a
+        // further unknown field still not.
+        FakeStatusConfig s5_cfg = s4_cfg;
+        s5_cfg.s5_status_fields = true;
+        good_svc.setStatusConfig(s5_cfg);
+        w.refreshStatus();
+        QVERIFY(spy.wait(5000));
+        QVERIFY2(!w.stateDetailsBox()->isHidden(), "the two S5 status fields were not understood");
+        QCOMPARE(w.engineStateLabel()->text(), QStringLiteral("Engine state: ready"));
+
+        FakeStatusConfig s5_plus_unknown = s5_cfg;
+        s5_plus_unknown.extra_unknown_field = true;
+        good_svc.setStatusConfig(s5_plus_unknown);
+        w.refreshStatus();
+        QVERIFY(spy.wait(5000));
+        QCOMPARE(w.visibleStateSummaryText(), expected_msg);
+        QVERIFY(w.stateDetailsBox()->isHidden());
     }
 
     // A scan answer is understood only as exactly {"ok":true,"result":R} (S4): a bare result (the
@@ -1120,9 +1138,30 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
         clean.verdict = "CLEAN";
         const nlohmann::json result_json = nlohmann::json::parse(mie::to_json(clean));
 
+        // Since S5 the envelope may also carry "measured" (exactly five whole numbers of at least 0).
+        const nlohmann::json measured = {{"total_ms", 12}, {"worker_run_ms", 10}, {"wait_ready_ms", 0},
+                                         {"peak_memory_bytes", 1048576}, {"attempts", 1}};
+        nlohmann::json measured_extra = measured;
+        measured_extra["unexpected_extra"] = 1;
+        nlohmann::json measured_not_number = measured;
+        measured_not_number["total_ms"] = "12";
+        nlohmann::json measured_negative = measured;
+        measured_negative["attempts"] = -1;
+        nlohmann::json measured_missing = measured;
+        measured_missing.erase("attempts");
+
         const std::vector<std::pair<std::string, nlohmann::json>> scan_cases = {
             {"bare result", result_json},
             {"extra key", nlohmann::json{{"ok", true}, {"result", result_json}, {"unexpected_extra", 1}}},
+            {"measured with an extra key",
+             nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", measured_extra}}},
+            {"measured with a text value",
+             nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", measured_not_number}}},
+            {"measured with a negative value",
+             nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", measured_negative}}},
+            {"measured with a key missing",
+             nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", measured_missing}}},
+            {"measured not an object", nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", 5}}},
         };
         for (const auto& [label, body] : scan_cases) {
             good_svc.setScanRawBody(body);
@@ -1139,7 +1178,8 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
     report_case("PASS", "T-12",
                 "broken frames, unknown envelope/body fields and protocol version 2 show exact not-understood sentence and clear all state; "
                 "the two S4 status fields are understood, a third unknown field or a non-string S4 field is not; "
-                "a scan answer that is a bare result or carries an extra key is not understood");
+                "a scan answer that is a bare result or carries an extra key is not understood; "
+                "the two S5 status fields are understood; a \"measured\" that is not exactly five whole numbers of at least 0 is not");
 }
 
 void MieUiAcceptanceTests::test_T13_held_by_other_account() {

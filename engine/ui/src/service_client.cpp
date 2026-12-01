@@ -36,9 +36,10 @@ bool parse_status_body(const nlohmann::json& body, ServiceStatusData& out) {
         }
     }
     // Every field in status must be known. Optional, each a string when present: "note" (the week 0
-    // skeleton), and since S4 "engine_detail" and "reputation_sha256" (engine/docs/INTERFACES.md).
+    // skeleton), since S4 "engine_detail" and "reputation_sha256", and since S5
+    // "trusted_publishers_sha256" and "signature_check" (engine/docs/INTERFACES.md).
     const std::initializer_list<const char*> optional_strings = {
-        "note", "engine_detail", "reputation_sha256"
+        "note", "engine_detail", "reputation_sha256", "trusted_publishers_sha256", "signature_check"
     };
     for (auto it = body.begin(); it != body.end(); ++it) {
         const std::string& k = it.key();
@@ -368,14 +369,38 @@ ScanReply ServiceClient::executeScan(const std::string& path_utf8) {
         return reply;
     }
 
-    // Since S4 a scan is answered exactly {"ok":true,"result":R} (engine/docs/INTERFACES.md); any other
-    // shape, a refusal {"ok":false,"error":...} included, is not understood. R is parsed strictly
-    // through mie::from_json ONLY.
+    // A scan is answered {"ok":true,"result":R} (S4), and since S5 also with "measured": an object of
+    // exactly total_ms, worker_run_ms, wait_ready_ms, peak_memory_bytes and attempts, each a whole
+    // number of at least 0 (engine/docs/INTERFACES.md; not part of the result). Any other shape, a
+    // refusal {"ok":false,"error":...} included, is not understood. R is parsed strictly through
+    // mie::from_json ONLY.
     const nlohmann::json& body = raw.response.body;
     const auto ok_it = body.find("ok");
     const auto result_it = body.find("result");
-    if (body.size() != 2 || ok_it == body.end() || result_it == body.end() || !ok_it->is_boolean() ||
-        !ok_it->get<bool>() || !result_it->is_object()) {
+    const auto measured_it = body.find("measured");
+    const std::size_t expected_keys = measured_it == body.end() ? 2u : 3u;
+    bool well_formed = body.size() == expected_keys && ok_it != body.end() && result_it != body.end() &&
+                       ok_it->is_boolean() && ok_it->get<bool>() && result_it->is_object();
+    if (well_formed && measured_it != body.end()) {
+        const std::initializer_list<const char*> measured_keys = {
+            "total_ms", "worker_run_ms", "wait_ready_ms", "peak_memory_bytes", "attempts"
+        };
+        if (!measured_it->is_object() || measured_it->size() != measured_keys.size()) {
+            well_formed = false;
+        } else {
+            for (const char* key : measured_keys) {
+                const auto it = measured_it->find(key);
+                const bool whole_at_least_0 =
+                    it != measured_it->end() &&
+                    (it->is_number_unsigned() || (it->is_number_integer() && it->get<std::int64_t>() >= 0));
+                if (!whole_at_least_0) {
+                    well_formed = false;
+                    break;
+                }
+            }
+        }
+    }
+    if (!well_formed) {
         reply.kind = ScanReplyKind::BadServiceAnswer;
         return reply;
     }

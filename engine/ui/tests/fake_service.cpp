@@ -98,8 +98,13 @@ void FakeService::setScanUnknownOp() {
 void FakeService::setScanResult(const mie::ScanResult& result) {
     std::lock_guard<std::mutex> lock(mutex_);
     scan_mode_ = ScanMode::RawBody;
-    // The service's answer since S4: {"ok":true,"result":R} (engine/docs/INTERFACES.md).
-    scan_raw_body_ = nlohmann::json{{"ok", true}, {"result", nlohmann::json::parse(mie::to_json(result))}};
+    // The service's answer since S5: {"ok":true,"result":R,"measured":{...}} (engine/docs/INTERFACES.md).
+    scan_raw_body_ = nlohmann::json{
+        {"ok", true},
+        {"result", nlohmann::json::parse(mie::to_json(result))},
+        {"measured", nlohmann::json{{"total_ms", 12}, {"worker_run_ms", 10}, {"wait_ready_ms", 0},
+                                    {"peak_memory_bytes", 1048576}, {"attempts", 1}}},
+    };
 }
 
 void FakeService::setScanRawBody(nlohmann::json body) {
@@ -208,6 +213,11 @@ void FakeService::serveClient(mie::channel::Connection& conn) {
             } else {
                 response.body["reputation_sha256"] = cfg.reputation_sha256;
             }
+        }
+        if (cfg.s5_status_fields) {
+            response.body["trusted_publishers_sha256"] =
+                "1111111111111111111111111111111111111111111111111111111111111111";
+            response.body["signature_check"] = "fake: no signature check in the test service";
         }
         if (cfg.extra_unknown_field) {
             response.body["unexpected_extra"] = 42;

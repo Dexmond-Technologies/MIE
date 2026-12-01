@@ -46,6 +46,9 @@ struct FakeStatusConfig {
     std::string reputation_sha256 =
         "9bc5eb4e0f46bde371483ef3499fd082e3ab17b928f77eb41d68ca047f782a49";
     bool reputation_sha256_not_string = false;  // T-12: sends it as a number instead
+    // The two status fields the S5 service adds: "trusted_publishers_sha256" and "signature_check",
+    // both strings (engine/docs/INTERFACES.md). Off by default.
+    bool s5_status_fields = false;
     int response_delay_ms = 0;
 };
 
