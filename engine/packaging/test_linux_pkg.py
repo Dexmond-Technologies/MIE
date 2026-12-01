@@ -74,6 +74,70 @@ def non_unix_sockets_of(pid: int) -> tuple[int, int]:
     return len(inodes), non_unix
 
 
+# The kernel's socket tables as /proc/<pid>/net/<name> shows them for that process, with the column
+# that holds the inode (reviewer r-01: name every socket before any rule about it changes).
+SOCKET_TABLES = (
+    ("unix", 6), ("netlink", -1), ("packet", -1),
+    ("tcp", 9), ("tcp6", 9), ("udp", 9), ("udp6", 9), ("raw", 9), ("raw6", 9),
+)
+
+
+def inodes_in_table(path: str, column: int) -> set[str] | str:
+    """The inodes listed in one socket table, or the error text if it cannot be read."""
+    found: set[str] = set()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            next(f, None)
+            for line in f:
+                parts = line.split()
+                if parts and (column < 0 or len(parts) > column):
+                    found.add(parts[column])
+    except OSError as e:
+        return f"unreadable ({e.strerror})"
+    return found
+
+
+def describe_sockets(pid: int) -> str:
+    """Diagnostic only, never a verdict: each socket of `pid` with its fd numbers and the tables that
+    list it (the process's own /proc/<pid>/net/* and this test's /proc/net/unix), and the `ss -axp`
+    and `ss -anp` lines of the process."""
+    by_inode: dict[str, list[str]] = {}
+    fd_dir = f"/proc/{pid}/fd"
+    try:
+        fds = sorted(os.listdir(fd_dir), key=lambda s: int(s) if s.isdigit() else -1)
+    except OSError as e:
+        return f"cannot list {fd_dir} ({e.strerror})"
+    for fd in fds:
+        try:
+            target = os.readlink(os.path.join(fd_dir, fd))
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            by_inode.setdefault(target[len("socket:[") : -1], []).append(fd)
+    tables = {name: inodes_in_table(f"/proc/{pid}/net/{name}", col) for name, col in SOCKET_TABLES}
+    own_unix = inodes_in_table("/proc/net/unix", 6)
+    parts: list[str] = []
+    unreadable = [f"{name} {t}" for name, t in tables.items() if isinstance(t, str)]
+    if unreadable:
+        parts.append("tables not read: " + ", ".join(unreadable))
+    for inode, fd_list in sorted(by_inode.items()):
+        where = [name for name, t in tables.items() if not isinstance(t, str) and inode in t]
+        in_own = "unreadable" if isinstance(own_unix, str) else ("yes" if inode in own_unix else "no")
+        parts.append(
+            f"inode {inode} fd {','.join(fd_list)}: in the service's {', '.join(where) if where else 'no table'}"
+            f"; in this test's /proc/net/unix: {in_own}"
+        )
+    for cmd in (["ss", "-axp"], ["ss", "-anp"]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired) as e:
+            parts.append(f"{' '.join(cmd)}: not run ({e})")
+            continue
+        mine = [" ".join(line.split()) for line in out.splitlines() if f"pid={pid}," in line]
+        parts.append(f"{' '.join(cmd)} for pid {pid}: " + (" || ".join(mine) if mine else "no line"))
+    return " | ".join(parts)
+
+
 def check_ldd_no_missing(binaries: list[Path]) -> tuple[bool, str]:
     missing: list[str] = []
     for b in binaries:
@@ -167,7 +231,14 @@ def run_normal_user_smoke(
 
         total_sock, non_unix = non_unix_sockets_of(svc.pid)
         if total_sock < 1 or non_unix != 0:
-            return False, f"socket check failed: total_sockets={total_sock}, non_unix_sockets={non_unix}"
+            # The verdict is unchanged; on failure every socket is named twice, 1 s apart (r-01).
+            first = describe_sockets(svc.pid)
+            time.sleep(1)
+            second = describe_sockets(svc.pid)
+            return False, (
+                f"socket check failed: total_sockets={total_sock}, non_unix_sockets={non_unix}"
+                f"; SOCKET-DIAG read 1: {first}; SOCKET-DIAG read 2 (1 s later): {second}"
+            )
 
         shut = subprocess.run([str(mie_bin), "shutdown"], capture_output=True, text=True, timeout=10)
         if shut.returncode != 0:
