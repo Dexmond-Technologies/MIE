@@ -200,6 +200,14 @@ void FakeService::serveClient(mie::channel::Connection& conn) {
             {"profile", cfg.profile},
             {"rules_sha256", cfg.rules == "OFF" ? std::string{} : cfg.rules_sha256},
         };
+        if (cfg.s4_status_fields) {
+            response.body["engine_detail"] = cfg.engine_detail;
+            if (cfg.reputation_sha256_not_string) {
+                response.body["reputation_sha256"] = 42;
+            } else {
+                response.body["reputation_sha256"] = cfg.reputation_sha256;
+            }
+        }
         if (cfg.extra_unknown_field) {
             response.body["unexpected_extra"] = 42;
         }

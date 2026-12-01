@@ -31,6 +31,8 @@
 #include <unistd.h>
 #endif
 
+#include <nlohmann/json.hpp>
+
 #include "fake_service.hpp"
 #include "main_window.hpp"
 #include "mie/channel/transport.hpp"
@@ -88,6 +90,31 @@ bool shutdown_endpoint(const mie::channel::Endpoint& ep) {
         return false;
     }
     return resp.body.value("ok", false) && resp.body.value("stopping", false);
+}
+
+// The service's own `status` body, read over the channel directly (T-2 compares the window with it).
+bool status_body_of(const mie::channel::Endpoint& ep, nlohmann::json& body) {
+    std::string err;
+    auto conn = mie::channel::connect(ep, err);
+    if (!conn) {
+        return false;
+    }
+    mie::channel::Message req;
+    req.id = 3;
+    req.type = mie::channel::MessageType::Request;
+    req.op = "status";
+    if (!conn->send(req, err)) {
+        return false;
+    }
+    mie::channel::Message resp;
+    if (!conn->receive(resp, 2000, err)) {
+        return false;
+    }
+    if (resp.type != mie::channel::MessageType::Response || resp.op != "status" || !resp.body.is_object()) {
+        return false;
+    }
+    body = resp.body;
+    return true;
 }
 
 bool wait_for_service_ready(const mie::channel::Endpoint& ep, QProcess& proc, int max_ms = 10000) {
@@ -208,8 +235,16 @@ void MieUiAcceptanceTests::test_T01_no_service() {
                 "window shows \"MIE's background service is not running.\" and no state");
 }
 
-void MieUiAcceptanceTests::test_T02_real_week0_service() {
-    TestEndpoint ep("t02_week0");
+// T-2 runs the window against the engine's REAL mie-service, staged as a release is (stage.py). Since
+// S4 that service has the scan engine: "engine" is "starting" until its first worker is ready, then
+// "ready"; it answers ping, status, shutdown and scan, and unknown_op for every other op
+// (engine/docs/INTERFACES.md). The window brief (A0, "What to build"): the state panel shows, from the
+// status answer, "service version, engine state, folder watching on or off, rules state"; "Scan a
+// file..." sends the path as text, and every shown result "also shows what produced it: engine version,
+// profile, and the rule-set state"; a page whose op gets unknown_op says "Not available in this build."
+// and nothing else.
+void MieUiAcceptanceTests::test_T02_real_service() {
+    TestEndpoint ep("t02_real");
     QProcess svc;
     svc.start(mie_service_bin_, {QStringLiteral("--endpoint"),
                                  QString::fromUtf8(ep.endpoint.name.c_str())});
@@ -221,24 +256,60 @@ void MieUiAcceptanceTests::test_T02_real_week0_service() {
     MainWindow w(base_window_options(ep.endpoint.name));
     w.show();
 
-    // 1. State panel shows the exact week-0 absent-engine sentence.
+    // 1. State panel: the engine is present. "starting" is allowed for at most 120 s (as the package
+    //    tests allow); then the panel shows "ready", folder watching off and rules ON, and no notice.
     QSignalSpy status_spy(&w, &MainWindow::statusApplied);
-    w.refreshStatus();
-    QVERIFY(status_spy.wait(5000));
-    QCOMPARE(w.stateNoticeLabel()->text(),
-             QStringLiteral("The scan engine is not part of this build. Nothing is being scanned."));
+    QElapsedTimer waited;
+    waited.start();
+    for (;;) {
+        w.refreshStatus();
+        QVERIFY(status_spy.wait(5000));
+        if (w.engineStateLabel()->text() != QStringLiteral("Engine state: starting") || waited.elapsed() > 120000) {
+            break;
+        }
+        QTest::qWait(100);
+    }
     QVERIFY(!w.stateDetailsBox()->isHidden());
+    QCOMPARE(w.engineStateLabel()->text(), QStringLiteral("Engine state: ready"));
+    QVERIFY2(w.stateNoticeLabel()->isHidden() && w.stateNoticeLabel()->text().isEmpty(),
+             qPrintable(w.stateNoticeLabel()->text()));
+    QVERIFY(!w.visibleStateSummaryText().contains(
+        QStringLiteral("The scan engine is not part of this build.")));
     QCOMPARE(w.folderWatchingLabel()->text(), QStringLiteral("Folder watching: off"));
-    QCOMPARE(w.rulesStateLabel()->text(), QStringLiteral("Rules: OFF"));
+    QCOMPARE(w.rulesStateLabel()->text(), QStringLiteral("Rules: ON"));
 
-    // 2. "Scan a file..." shows "Not available in this build."
+    // What produced the result is compared with the service's own status answer.
+    nlohmann::json status;
+    QVERIFY2(status_body_of(ep.endpoint, status), "status over the channel failed");
+    QVERIFY2(status.value("engine", std::string()) == "ready", status.dump().c_str());
+    const QString version = QString::fromStdString(status.value("version", std::string()));
+    const QString profile = QString::fromStdString(status.value("profile", std::string()));
+    QVERIFY2(!version.isEmpty() && !profile.isEmpty(), status.dump().c_str());
+
+    // 2. "Scan a file...": a real scan of a plain text file written here, by its absolute path.
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString plain = QDir(files.path()).absoluteFilePath(QStringLiteral("plain.txt"));
+    {
+        QFile f(plain);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        for (int i = 0; i < 20; ++i) {
+            f.write("A plain text file with nothing in it worth a finding.\n");
+        }
+    }
     w.tabWidget()->setCurrentIndex(1);
     QSignalSpy scan_spy(&w, &MainWindow::scanApplied);
-    w.scanPathEdit()->setText(QStringLiteral("synthetic_path_only.txt"));
+    w.scanPathEdit()->setText(QDir::toNativeSeparators(plain));
     QTest::mouseClick(w.scanSubmitButton(), Qt::LeftButton);
-    QVERIFY(scan_spy.wait(5000));
-    QCOMPARE(w.visibleScanPageText(), QStringLiteral("Not available in this build."));
-    QVERIFY(w.scanResultBox()->isHidden());
+    QVERIFY(scan_spy.wait(30000));
+    QVERIFY(!w.scanResultBox()->isHidden());
+    const QString page = w.visibleScanPageText();
+    QVERIFY2(page.contains(QStringLiteral("State: scanned")), qPrintable(page));
+    QVERIFY2(page.contains(QStringLiteral("Verdict: CLEAN")), qPrintable(page));
+    QVERIFY2(page.contains(QStringLiteral("Engine version: ") + version), qPrintable(page));
+    QVERIFY2(page.contains(QStringLiteral("Profile: ") + profile), qPrintable(page));
+    QVERIFY2(page.contains(QStringLiteral("Rule-set state: ON")), qPrintable(page));
+    QVERIFY2(!page.contains(QStringLiteral("Not available in this build.")), qPrintable(page));
 
     // 3. Quarantine page shows "Not available in this build." and nothing else.
     QSignalSpy quar_spy(&w, &MainWindow::quarantineApplied);
@@ -259,7 +330,9 @@ void MieUiAcceptanceTests::test_T02_real_week0_service() {
     QCOMPARE(svc.exitCode(), 0);
 
     report_case("PASS", "T-2",
-                "real week 0 mie-service: window shows engine-absent sentence; scan, quarantine and trusted pages show \"Not available in this build.\"");
+                ("real mie-service (staged, engine present): engine ready, folder watching off, rules ON, no absent notice; "
+                 "a plain file scanned: State scanned, Verdict CLEAN, Engine version " + version.toStdString() +
+                 ", Profile " + profile.toStdString() + ", Rule-set state ON; quarantine and trusted pages show \"Not available in this build.\"").c_str());
 }
 
 void MieUiAcceptanceTests::test_T03_status_combinations() {
@@ -1003,8 +1076,42 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
         QVERIFY(w.stateDetailsBox()->isHidden());
     }
 
+    // The two status fields the S4 service adds ("engine_detail", "reputation_sha256", strings,
+    // engine/docs/INTERFACES.md) are understood; any third unknown field is still refused, and so
+    // is either of the two when it is not a string.
+    {
+        MainWindow w(base_window_options(good_ep.endpoint.name));
+        w.show();
+        QSignalSpy spy(&w, &MainWindow::statusApplied);
+
+        FakeStatusConfig s4_cfg;
+        s4_cfg.s4_status_fields = true;
+        good_svc.setStatusConfig(s4_cfg);
+        w.refreshStatus();
+        QVERIFY(spy.wait(5000));
+        QVERIFY2(!w.stateDetailsBox()->isHidden(), "the two S4 status fields were not understood");
+        QCOMPARE(w.engineStateLabel()->text(), QStringLiteral("Engine state: ready"));
+
+        FakeStatusConfig s4_plus_unknown = s4_cfg;
+        s4_plus_unknown.extra_unknown_field = true;
+        good_svc.setStatusConfig(s4_plus_unknown);
+        w.refreshStatus();
+        QVERIFY(spy.wait(5000));
+        QCOMPARE(w.visibleStateSummaryText(), expected_msg);
+        QVERIFY(w.stateDetailsBox()->isHidden());
+
+        FakeStatusConfig s4_not_string = s4_cfg;
+        s4_not_string.reputation_sha256_not_string = true;
+        good_svc.setStatusConfig(s4_not_string);
+        w.refreshStatus();
+        QVERIFY(spy.wait(5000));
+        QCOMPARE(w.visibleStateSummaryText(), expected_msg);
+        QVERIFY(w.stateDetailsBox()->isHidden());
+    }
+
     report_case("PASS", "T-12",
-                "broken frames, unknown envelope/body fields and protocol version 2 show exact not-understood sentence and clear all state");
+                "broken frames, unknown envelope/body fields and protocol version 2 show exact not-understood sentence and clear all state; "
+                "the two S4 status fields are understood, a third unknown field or a non-string S4 field is not");
 }
 
 void MieUiAcceptanceTests::test_T13_held_by_other_account() {

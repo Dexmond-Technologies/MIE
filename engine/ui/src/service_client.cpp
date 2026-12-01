@@ -35,12 +35,22 @@ bool parse_status_body(const nlohmann::json& body, ServiceStatusData& out) {
             return false;
         }
     }
-    // Every field in status must be known (the week 0 skeleton also sends "note").
+    // Every field in status must be known. Optional, each a string when present: "note" (the week 0
+    // skeleton), and since S4 "engine_detail" and "reputation_sha256" (engine/docs/INTERFACES.md).
+    const std::initializer_list<const char*> optional_strings = {
+        "note", "engine_detail", "reputation_sha256"
+    };
     for (auto it = body.begin(); it != body.end(); ++it) {
         const std::string& k = it.key();
-        bool allowed = (k == "note");
+        bool allowed = false;
         for (const char* req : required) {
             if (k == req) {
+                allowed = true;
+                break;
+            }
+        }
+        for (const char* opt : optional_strings) {
+            if (k == opt) {
                 allowed = true;
                 break;
             }
@@ -49,8 +59,10 @@ bool parse_status_body(const nlohmann::json& body, ServiceStatusData& out) {
             return false;
         }
     }
-    if (body.contains("note") && !body.at("note").is_string()) {
-        return false;
+    for (const char* opt : optional_strings) {
+        if (body.contains(opt) && !body.at(opt).is_string()) {
+            return false;
+        }
     }
     if (!body.at("ok").is_boolean() || !body.at("ok").get<bool>()) {
         return false;

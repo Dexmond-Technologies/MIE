@@ -39,6 +39,13 @@ struct FakeStatusConfig {
     std::string rules_sha256 =
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     bool extra_unknown_field = false;
+    // The two status fields the S4 service adds (engine/docs/INTERFACES.md): "engine_detail" and
+    // "reputation_sha256", both strings. Off by default, as the fake answered before S4.
+    bool s4_status_fields = false;
+    std::string engine_detail;
+    std::string reputation_sha256 =
+        "9bc5eb4e0f46bde371483ef3499fd082e3ab17b928f77eb41d68ca047f782a49";
+    bool reputation_sha256_not_string = false;  // T-12: sends it as a number instead
     int response_delay_ms = 0;
 };
 

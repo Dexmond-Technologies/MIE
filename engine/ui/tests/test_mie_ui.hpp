@@ -12,7 +12,7 @@ class MieUiAcceptanceTests : public QObject {
 private slots:
     void initTestCase();
     void test_T01_no_service();
-    void test_T02_real_week0_service();
+    void test_T02_real_service();
     void test_T03_status_combinations();
     void test_T04_scan_result_states();
     void test_T05_scan_sends_path_only_no_handle();

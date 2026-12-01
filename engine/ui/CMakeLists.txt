@@ -81,9 +81,17 @@ if(MIE_UI_BUILD_TESTS)
   enable_testing()
   find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Test)
 
-  # Build the real week 0 mie-service from the read-only source for T-2 and T-9.
-  add_executable(mie-service "${MIE_ENGINE_DIR}/src/service/main.cpp")
-  target_link_libraries(mie-service PRIVATE mie_ui_channel Threads::Threads)
+  # T-2 and T-9 run against the engine's REAL mie-service. Since S4 it scans through confined workers,
+  # so this project no longer builds its own copy: the workflow stages the engine as a release is
+  # (engine/packaging/stage.py: mie-service with mie-worker and data/ next to it) and names it here.
+  set(MIE_UI_SERVICE_BIN "" CACHE FILEPATH "The staged engine mie-service for T-2 and T-9")
+  if(NOT MIE_UI_SERVICE_BIN)
+    message(FATAL_ERROR "MIE_UI_SERVICE_BIN must name the staged engine mie-service (engine/packaging/stage.py)")
+  endif()
+  file(TO_CMAKE_PATH "${MIE_UI_SERVICE_BIN}" MIE_UI_SERVICE_PATH)
+  if(NOT EXISTS "${MIE_UI_SERVICE_PATH}")
+    message(FATAL_ERROR "MIE_UI_SERVICE_BIN does not exist: ${MIE_UI_SERVICE_PATH}")
+  endif()
 
   add_executable(mie_ui_tests
     tests/fake_service.hpp
@@ -108,7 +116,7 @@ if(MIE_UI_BUILD_TESTS)
   set_property(TEST mie_ui_acceptance PROPERTY ENVIRONMENT_MODIFICATION
     "QT_QPA_PLATFORM=set:offscreen"
     "MIE_UI_BIN=set:$<TARGET_FILE:mie-ui>"
-    "MIE_SERVICE_BIN=set:$<TARGET_FILE:mie-service>"
+    "MIE_SERVICE_BIN=set:${MIE_UI_SERVICE_PATH}"
     "MIE_UI_STRINGS_CPP=set:${CMAKE_CURRENT_SOURCE_DIR}/src/ui_strings.cpp"
     "MIE_UI_SRC_DIR=set:${CMAKE_CURRENT_SOURCE_DIR}/src"
   )

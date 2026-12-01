@@ -1,7 +1,8 @@
 # MIE stage 1 Qt 6 window and tray (mie-ui), built and tested on GitHub runners only.
 # - build-test: Ubuntu (GCC) and Windows (MSVC): pinned Qt 6.8.3 dynamic libraries (Core, Gui,
 #   Widgets), pinned vcpkg commit (nlohmann-json), warnings as errors, headless Qt Test
-#   acceptance suite T-1 through T-14 (QT_QPA_PLATFORM=offscreen).
+#   acceptance suite T-1 through T-14 (QT_QPA_PLATFORM=offscreen). T-2 and T-9 run against the
+#   engine's real mie-service, built and staged as a release is by engine/packaging/stage.py.
 # - sanitize: Ubuntu, Debug + AddressSanitizer + UndefinedBehaviorSanitizer, same acceptance suite.
 # Only actions/checkout, actions/setup-python and actions/cache are used, pinned identically to engine.yml.
 # No release, no tag, no installer, no artefact is published by this workflow.
@@ -45,7 +46,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # 60: the engine is now built too (stage.py, rules feature); its first build fills the vcpkg cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,12 +144,33 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .vcpkg-cache
-          key: vcpkg-${{ runner.os }}-ui-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/ui/vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-ui-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/ui/vcpkg.json', 'engine/vcpkg.json') }}
+      # T-2 and T-9 start the engine's REAL mie-service. Since S4 it scans through confined workers,
+      # so it is built as a release is (stage.py: MIE_WITH_RULES=ON) and started from the staged
+      # tree, with mie-worker and data/ next to it, exactly as stage.py lays them out.
+      - name: Stage the engine's real mie-service, mie-worker and data (stage.py), for T-2 and T-9
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python engine/packaging/stage.py --build-dir build-engine --stage-dir build-engine-stage --manifest build-engine-stage.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:RUNNER_OS -eq 'Windows') {
+            # The worker's AppContainer (ALL APPLICATION PACKAGES, S-1-15-2-1) must be able to read the
+            # program folder; the installer does this for the product (P-10), service_smoke.py for its tree.
+            icacls build-engine-stage /grant '*S-1-15-2-1:(OI)(CI)(RX)'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $svc = "$env:GITHUB_WORKSPACE/build-engine-stage/mie-service.exe"
+          } else {
+            $svc = "$env:GITHUB_WORKSPACE/build-engine-stage/mie-service"
+          }
+          if (-not (Test-Path $svc)) { Write-Error "no staged mie-service at $svc"; exit 1 }
+          "MIE_UI_SERVICE_BIN=$svc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-ChildItem build-engine-stage, build-engine-stage/data | Select-Object -ExpandProperty FullName
       - name: Configure
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake -S engine/ui -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE/.vcpkg/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$env:QT_DIR" "-DQt6_DIR=$env:QT_DIR/lib/cmake/Qt6"
+          cmake -S engine/ui -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE/.vcpkg/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$env:QT_DIR" "-DQt6_DIR=$env:QT_DIR/lib/cmake/Qt6" "-DMIE_UI_SERVICE_BIN=$env:MIE_UI_SERVICE_BIN"
       - name: Build
         shell: pwsh
         run: cmake --build build --config Release --parallel 4
@@ -157,7 +180,8 @@ jobs:
 
   sanitize:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 60: the engine is now built too (stage.py, rules feature); its first build fills the vcpkg cache
+    timeout-minutes: 60
     env:
       ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
       UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
@@ -214,7 +238,16 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .vcpkg-cache
-          key: vcpkg-${{ runner.os }}-ui-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/ui/vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-ui-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/ui/vcpkg.json', 'engine/vcpkg.json') }}
+      # T-2 and T-9 start the engine's REAL mie-service (see build-test). The engine is built as a
+      # release is, without sanitizers; the window and its tests are the code under ASan + UBSan here.
+      - name: Stage the engine's real mie-service, mie-worker and data (stage.py), for T-2 and T-9
+        run: |
+          set -eu
+          python engine/packaging/stage.py --build-dir build-engine --stage-dir build-engine-stage --manifest build-engine-stage.json
+          test -x "$GITHUB_WORKSPACE/build-engine-stage/mie-service"
+          echo "MIE_UI_SERVICE_BIN=$GITHUB_WORKSPACE/build-engine-stage/mie-service" >> "$GITHUB_ENV"
+          ls -l build-engine-stage build-engine-stage/data
       - name: Configure (AddressSanitizer + UndefinedBehaviorSanitizer)
         run: |
           set -eu
@@ -222,7 +255,8 @@ jobs:
           test -f "$QT_DIR/lib/cmake/Qt6/Qt6Config.cmake"
           cmake -S engine/ui -B build -DCMAKE_BUILD_TYPE=Debug -DMIE_UI_SANITIZE=ON \
             "-DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/.vcpkg/scripts/buildsystems/vcpkg.cmake" \
-            "-DCMAKE_PREFIX_PATH=$QT_DIR" "-DQt6_DIR=$QT_DIR/lib/cmake/Qt6"
+            "-DCMAKE_PREFIX_PATH=$QT_DIR" "-DQt6_DIR=$QT_DIR/lib/cmake/Qt6" \
+            "-DMIE_UI_SERVICE_BIN=$MIE_UI_SERVICE_BIN"
       - name: Build
         run: cmake --build build --parallel 4
       - name: Acceptance tests under ASan + UBSan
