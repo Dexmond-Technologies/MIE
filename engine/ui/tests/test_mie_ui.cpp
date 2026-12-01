@@ -1109,9 +1109,37 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
         QVERIFY(w.stateDetailsBox()->isHidden());
     }
 
+    // A scan answer is understood only as exactly {"ok":true,"result":R} (S4): a bare result (the
+    // week 0 shape) and an envelope with any further key are not understood, and never show a verdict.
+    {
+        MainWindow w(base_window_options(good_ep.endpoint.name));
+        w.show();
+        w.tabWidget()->setCurrentIndex(1);
+        mie::ScanResult clean = base_result();
+        clean.state = mie::ScanState::Scanned;
+        clean.verdict = "CLEAN";
+        const nlohmann::json result_json = nlohmann::json::parse(mie::to_json(clean));
+
+        const std::vector<std::pair<std::string, nlohmann::json>> scan_cases = {
+            {"bare result", result_json},
+            {"extra key", nlohmann::json{{"ok", true}, {"result", result_json}, {"unexpected_extra", 1}}},
+        };
+        for (const auto& [label, body] : scan_cases) {
+            good_svc.setScanRawBody(body);
+            QSignalSpy spy(&w, &MainWindow::scanApplied);
+            w.scanPathEdit()->setText(QStringLiteral("t12_scan_case.txt"));
+            QTest::mouseClick(w.scanSubmitButton(), Qt::LeftButton);
+            QVERIFY(spy.wait(5000));
+            QVERIFY2(w.visibleScanPageText() == expected_msg, label.c_str());
+            QVERIFY2(w.scanResultBox()->isHidden(), label.c_str());
+            QVERIFY2(!w.visibleScanPageText().contains(QStringLiteral("CLEAN"), Qt::CaseInsensitive), label.c_str());
+        }
+    }
+
     report_case("PASS", "T-12",
                 "broken frames, unknown envelope/body fields and protocol version 2 show exact not-understood sentence and clear all state; "
-                "the two S4 status fields are understood, a third unknown field or a non-string S4 field is not");
+                "the two S4 status fields are understood, a third unknown field or a non-string S4 field is not; "
+                "a scan answer that is a bare result or carries an extra key is not understood");
 }
 
 void MieUiAcceptanceTests::test_T13_held_by_other_account() {
@@ -1266,7 +1294,8 @@ void MieUiAcceptanceTests::test_T14_rules_degraded_off_and_refusal() {
         QVERIFY2(!mie::from_json(bad_json_text, parsed_check, parse_err),
                  "mie::from_json must refuse scanned + DEGRADED");
 
-        fake.setScanRawBody(nlohmann::json::parse(bad_json_text));
+        // In the service's envelope, so the refusal is mie::from_json's own.
+        fake.setScanRawBody(nlohmann::json{{"ok", true}, {"result", nlohmann::json::parse(bad_json_text)}});
 
         QSignalSpy spy(&w, &MainWindow::scanApplied);
         w.scanPathEdit()->setText(QStringLiteral("dishonest_case.exe"));

@@ -98,7 +98,8 @@ void FakeService::setScanUnknownOp() {
 void FakeService::setScanResult(const mie::ScanResult& result) {
     std::lock_guard<std::mutex> lock(mutex_);
     scan_mode_ = ScanMode::RawBody;
-    scan_raw_body_ = nlohmann::json::parse(mie::to_json(result));
+    // The service's answer since S4: {"ok":true,"result":R} (engine/docs/INTERFACES.md).
+    scan_raw_body_ = nlohmann::json{{"ok", true}, {"result", nlohmann::json::parse(mie::to_json(result))}};
 }
 
 void FakeService::setScanRawBody(nlohmann::json body) {

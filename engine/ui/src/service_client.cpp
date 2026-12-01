@@ -368,9 +368,19 @@ ScanReply ServiceClient::executeScan(const std::string& path_utf8) {
         return reply;
     }
 
-    // Parse scan results strictly through mie::from_json ONLY.
+    // Since S4 a scan is answered exactly {"ok":true,"result":R} (engine/docs/INTERFACES.md); any other
+    // shape, a refusal {"ok":false,"error":...} included, is not understood. R is parsed strictly
+    // through mie::from_json ONLY.
+    const nlohmann::json& body = raw.response.body;
+    const auto ok_it = body.find("ok");
+    const auto result_it = body.find("result");
+    if (body.size() != 2 || ok_it == body.end() || result_it == body.end() || !ok_it->is_boolean() ||
+        !ok_it->get<bool>() || !result_it->is_object()) {
+        reply.kind = ScanReplyKind::BadServiceAnswer;
+        return reply;
+    }
     const std::string serialized =
-        raw.response.body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        result_it->dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     std::string parse_error;
     if (!mie::from_json(serialized, reply.result, parse_error)) {
         reply.kind = ScanReplyKind::BadServiceAnswer;
