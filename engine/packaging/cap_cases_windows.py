@@ -177,10 +177,22 @@ def run_cap_cases(mie_exe: Path, probe_exe: Path | None, repo: Path, roots_sha25
             out.append(("P-11d", "NOT RUN", "no program got the cap here"))
         else:
             cer = tmp / "leaf.cer"
+            # The leaf certificate is taken from the file's own embedded signature (the one the cap was
+            # decided on), not from Get-AuthenticodeSignature: at 8d38d94 that returned no
+            # SignerCertificate for the capped file (InvokeMethodOnNull). What it reports is printed.
             exported = run_powershell(
-                f"$s = Get-AuthenticodeSignature -LiteralPath '{first}'; "
-                f"[IO.File]::WriteAllBytes('{cer}', $s.SignerCertificate.Export('Cert')); $s.SignerCertificate.Thumbprint")
-            thumbprint = exported.stdout.strip().splitlines()[-1] if exported.returncode == 0 and exported.stdout.strip() else ""
+                f"$ErrorActionPreference = 'Stop'; $a = Get-AuthenticodeSignature -LiteralPath '{first}'; "
+                f"Write-Output ('Get-AuthenticodeSignature: status ' + $a.Status + ', signer certificate present ' + "
+                f"[bool]$a.SignerCertificate); "
+                f"$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2("
+                f"[System.Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile('{first}')); "
+                f"[IO.File]::WriteAllBytes('{cer}', "
+                f"$c.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert)); $c.Thumbprint")
+            out_lines = exported.stdout.strip().splitlines() if exported.returncode == 0 else []
+            thumbprint = out_lines[-1].strip() if out_lines else ""
+            reported = out_lines[0].strip() if len(out_lines) > 1 else "not reported"
+            print(f"P-11d {first.name}: {reported}; leaf from the embedded signature: thumbprint {thumbprint or 'none'}",
+                  flush=True)
             if not thumbprint or not cer.is_file():
                 out.append(("P-11d", "NOT RUN", f"the leaf certificate could not be exported: {exported.stderr[-300:]!r}"))
             else:

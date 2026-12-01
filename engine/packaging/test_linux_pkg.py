@@ -38,6 +38,7 @@ from common_checks import (
     check_wording,
     check_worker_and_no_forbidden_programs,
     find_created_keys_or_signatures,
+    pinned_trust_data_self_test,
     is_allowed_program,
     is_program,
 )
@@ -864,17 +865,22 @@ def main() -> int:
     gpg_env = os.environ.get("MIE_LINUX_GPG_KEY_ID", "").strip()
     skip_logged = "SIGNING SKIPPED:" in build_log_text
     desc_has_banner = "UNSIGNED TEST BUILD" in deb_desc
+    pinned_trust: list[str] = []
     created_keys = find_created_keys_or_signatures(
-        [stage_dir, deb_path.parent, Path("build-pkg/linux-work")]
+        [stage_dir, deb_path.parent, Path("build-pkg/linux-work")], pinned_trust
     )
-    sign_ok = (not gpg_env) and skip_logged and desc_has_banner and (not created_keys)
+    trust_selftest_ok, trust_selftest = pinned_trust_data_self_test(
+        stage_dir / "data" / "trust" / "authenticode_roots.pem"
+    )
+    sign_ok = (not gpg_env) and skip_logged and desc_has_banner and (not created_keys) and trust_selftest_ok
 
     l8_ok = lic_ok and word_ok and sign_ok
     record(
         "L-8",
         "PASS" if l8_ok else "FAIL",
         f"licences={lic_ok} ({lic_detail}); wording={word_ok} ({word_detail}); "
-        f"signing_skip={sign_ok} (banner_in_desc={desc_has_banner}, created_keys={created_keys})",
+        f"signing_skip={sign_ok} (banner_in_desc={desc_has_banner}, created_keys={created_keys}, "
+        f"pinned trust data, not created: {pinned_trust}; exception self-test={trust_selftest_ok} ({trust_selftest}))",
     )
 
     # ---- WITH_UI=ON status -----------------------------------------------------------

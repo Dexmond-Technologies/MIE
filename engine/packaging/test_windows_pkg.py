@@ -35,6 +35,7 @@ from common_checks import (
     check_wording,
     check_worker_and_no_forbidden_programs,
     find_created_keys_or_signatures,
+    pinned_trust_data_self_test,
 )
 
 APP_UNINSTALL_KEY = (
@@ -996,7 +997,11 @@ def main() -> int:
         capture_output=True,
         text=True,
     ).stdout.strip()
-    created_keys = find_created_keys_or_signatures([Path("build-pkg")])
+    pinned_trust: list[str] = []
+    created_keys = find_created_keys_or_signatures([Path("build-pkg")], pinned_trust)
+    trust_selftest_ok, trust_selftest = pinned_trust_data_self_test(
+        stage_dir / "data" / "trust" / "authenticode_roots.pem"
+    )
     p9_ok = (
         not cert_env
         and not ts_env
@@ -1004,12 +1009,14 @@ def main() -> int:
         and first_page_has_banner
         and ps_sig == "NotSigned"
         and not created_keys
+        and trust_selftest_ok
     )
     record(
         "P-9",
         "PASS" if p9_ok else "FAIL",
         f"skip_logged={skip_logged} first_page_banner={first_page_has_banner} "
-        f"authenticode_status={ps_sig} created_keys={created_keys}",
+        f"authenticode_status={ps_sig} created_keys={created_keys} "
+        f"pinned trust data, not created: {pinned_trust}; exception self-test={trust_selftest_ok} ({trust_selftest})",
     )
 
     # ---- WITH_UI=ON status -----------------------------------------------------------

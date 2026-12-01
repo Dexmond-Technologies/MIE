@@ -10,8 +10,10 @@ and Linux (L-8):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import tempfile
 from pathlib import Path
 from typing import Iterable
 
@@ -294,8 +296,26 @@ def check_wording(
     return True, "no forbidden words found; all fixed sentences match character-for-character"
 
 
-def find_created_keys_or_signatures(roots: Iterable[Path]) -> list[str]:
-    """Scan build/stage/output folders to ensure no cert, key or signature file was created."""
+PINNED_TRUST_DATA_PARTS = ("data", "trust", "authenticode_roots.pem")
+
+
+def pinned_trust_data_sha256(p: Path) -> str | None:
+    """The SHA-256 of `p` if it is the cap's pinned root store, which is shipped data and not created by
+    the build: exactly data/trust/authenticode_roots.pem directly under a program root (a stage or install
+    folder holding mie-service or mie-service.exe), with exactly APPROVED_ROOTS_SHA256. Otherwise None."""
+    if tuple(p.parts[-3:]) != PINNED_TRUST_DATA_PARTS:
+        return None
+    program_root = p.parent.parent.parent
+    if not ((program_root / "mie-service").is_file() or (program_root / "mie-service.exe").is_file()):
+        return None
+    digest = hashlib.sha256(p.read_bytes()).hexdigest()
+    return digest if digest == APPROVED_ROOTS_SHA256 else None
+
+
+def find_created_keys_or_signatures(roots: Iterable[Path], pinned: list[str] | None = None) -> list[str]:
+    """Scan build/stage/output folders to ensure no cert, key or signature file was created. The cap's
+    pinned root store (pinned_trust_data_sha256) is the only exception; each one found is added to
+    `pinned` as "<path> sha256 <hash>" so the caller names it."""
     bad: list[str] = []
     for root in roots:
         if not root.exists():
@@ -304,5 +324,49 @@ def find_created_keys_or_signatures(roots: Iterable[Path]) -> list[str]:
             if not p.is_file():
                 continue
             if p.suffix.lower() in FORBIDDEN_KEY_OR_SIG_SUFFIXES:
+                digest = pinned_trust_data_sha256(p)
+                if digest is not None:
+                    if pinned is not None:
+                        pinned.append(f"{p} sha256 {digest}")
+                    continue
                 bad.append(str(p))
     return bad
+
+
+def pinned_trust_data_self_test(real_file: Path) -> tuple[bool, str]:
+    """The exception accepts the pinned root store at its place and nothing else. Uses copies of the
+    staged file in a scratch folder: accepted at data/trust/ under a program root; refused under another
+    name, as another .pem at that path, with one byte changed, and in a folder that is no program root."""
+    with tempfile.TemporaryDirectory(prefix="mie-trust-selftest-") as scratch:
+        base = Path(scratch)
+        data = real_file.read_bytes()
+
+        def tree(name: str, program: bool, rel: tuple[str, ...], content: bytes) -> Path:
+            root = base / name
+            target = root.joinpath(*rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            if program:
+                (root / "mie-service").write_bytes(b"placeholder")
+            return root
+
+        changed = bytearray(data)
+        changed[len(changed) // 2] ^= 0x01
+        cases = [
+            ("pinned file at its place", tree("ok", True, PINNED_TRUST_DATA_PARTS, data), True),
+            ("same bytes under another name",
+             tree("renamed", True, ("data", "trust", "other_roots.pem"), data), False),
+            ("another .pem at that path", tree("other", True, PINNED_TRUST_DATA_PARTS, b"not the pinned roots\n"), False),
+            ("that path with one byte changed", tree("changed", True, PINNED_TRUST_DATA_PARTS, bytes(changed)), False),
+            ("right bytes, not under a program root",
+             tree("noprogram", False, PINNED_TRUST_DATA_PARTS, data), False),
+        ]
+        results: list[str] = []
+        ok = True
+        for label, root, accepted in cases:
+            pinned: list[str] = []
+            bad = find_created_keys_or_signatures([root], pinned)
+            got = (not bad) and len(pinned) == 1
+            ok = ok and (got == accepted)
+            results.append(f"{label}: {'accepted' if got else 'refused'}")
+    return ok, "; ".join(results)
