@@ -1138,8 +1138,10 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
         clean.verdict = "CLEAN";
         const nlohmann::json result_json = nlohmann::json::parse(mie::to_json(clean));
 
-        // Since S5 the envelope may also carry "measured" (exactly five whole numbers of at least 0).
-        const nlohmann::json measured = {{"total_ms", 12}, {"worker_run_ms", 10}, {"wait_ready_ms", 0},
+        // Since S5 the envelope may also carry "measured": exactly five keys; the three *_ms any number of
+        // at least 0 (the service sends doubles), peak_memory_bytes and attempts whole numbers of at least 0.
+        // The accepted form (fractional ms) is what the test service sends with every result (T-4, T-5).
+        const nlohmann::json measured = {{"total_ms", 12.5}, {"worker_run_ms", 10.25}, {"wait_ready_ms", 0.0},
                                          {"peak_memory_bytes", 1048576}, {"attempts", 1}};
         nlohmann::json measured_extra = measured;
         measured_extra["unexpected_extra"] = 1;
@@ -1149,6 +1151,10 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
         measured_negative["attempts"] = -1;
         nlohmann::json measured_missing = measured;
         measured_missing.erase("attempts");
+        nlohmann::json measured_fractional_attempts = measured;
+        measured_fractional_attempts["attempts"] = 1.5;
+        nlohmann::json measured_negative_ms = measured;
+        measured_negative_ms["worker_run_ms"] = -0.5;
 
         const std::vector<std::pair<std::string, nlohmann::json>> scan_cases = {
             {"bare result", result_json},
@@ -1162,6 +1168,10 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
             {"measured with a key missing",
              nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", measured_missing}}},
             {"measured not an object", nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", 5}}},
+            {"measured with fractional attempts",
+             nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", measured_fractional_attempts}}},
+            {"measured with a negative milliseconds value",
+             nlohmann::json{{"ok", true}, {"result", result_json}, {"measured", measured_negative_ms}}},
         };
         for (const auto& [label, body] : scan_cases) {
             good_svc.setScanRawBody(body);
@@ -1179,7 +1189,8 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
                 "broken frames, unknown envelope/body fields and protocol version 2 show exact not-understood sentence and clear all state; "
                 "the two S4 status fields are understood, a third unknown field or a non-string S4 field is not; "
                 "a scan answer that is a bare result or carries an extra key is not understood; "
-                "the two S5 status fields are understood; a \"measured\" that is not exactly five whole numbers of at least 0 is not");
+                "the two S5 status fields are understood; a \"measured\" that is not exactly its five keys, the three ms "
+                "any number of at least 0 and bytes and attempts whole numbers of at least 0, is not");
 }
 
 void MieUiAcceptanceTests::test_T13_held_by_other_account() {

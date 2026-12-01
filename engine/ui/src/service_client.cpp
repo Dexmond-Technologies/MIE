@@ -1,6 +1,9 @@
 #include "service_client.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <initializer_list>
+#include <string>
 #include <utility>
 
 #include <QMetaObject>
@@ -370,9 +373,10 @@ ScanReply ServiceClient::executeScan(const std::string& path_utf8) {
     }
 
     // A scan is answered {"ok":true,"result":R} (S4), and since S5 also with "measured": an object of
-    // exactly total_ms, worker_run_ms, wait_ready_ms, peak_memory_bytes and attempts, each a whole
-    // number of at least 0 (engine/docs/INTERFACES.md; not part of the result). Any other shape, a
-    // refusal {"ok":false,"error":...} included, is not understood. R is parsed strictly through
+    // exactly total_ms, worker_run_ms, wait_ready_ms (milliseconds, any number of at least 0: the
+    // service sends them as double), peak_memory_bytes and attempts (whole numbers of at least 0)
+    // (engine/docs/INTERFACES.md; mie/worker.hpp; not part of the result). Any other shape, a refusal
+    // {"ok":false,"error":...} included, is not understood. R is parsed strictly through
     // mie::from_json ONLY.
     const nlohmann::json& body = raw.response.body;
     const auto ok_it = body.find("ok");
@@ -390,10 +394,19 @@ ScanReply ServiceClient::executeScan(const std::string& path_utf8) {
         } else {
             for (const char* key : measured_keys) {
                 const auto it = measured_it->find(key);
-                const bool whole_at_least_0 =
-                    it != measured_it->end() &&
-                    (it->is_number_unsigned() || (it->is_number_integer() && it->get<std::int64_t>() >= 0));
-                if (!whole_at_least_0) {
+                const std::string name(key);
+                const bool milliseconds = name == "total_ms" || name == "worker_run_ms" || name == "wait_ready_ms";
+                bool fits = false;
+                if (it != measured_it->end()) {
+                    if (milliseconds && it->is_number_float()) {
+                        const double v = it->get<double>();
+                        fits = std::isfinite(v) && v >= 0.0;
+                    } else {
+                        fits = it->is_number_unsigned() ||
+                               (it->is_number_integer() && it->get<std::int64_t>() >= 0);
+                    }
+                }
+                if (!fits) {
                     well_formed = false;
                     break;
                 }

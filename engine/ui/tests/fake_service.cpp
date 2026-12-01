@@ -102,7 +102,7 @@ void FakeService::setScanResult(const mie::ScanResult& result) {
     scan_raw_body_ = nlohmann::json{
         {"ok", true},
         {"result", nlohmann::json::parse(mie::to_json(result))},
-        {"measured", nlohmann::json{{"total_ms", 12}, {"worker_run_ms", 10}, {"wait_ready_ms", 0},
+        {"measured", nlohmann::json{{"total_ms", 12.5}, {"worker_run_ms", 10.25}, {"wait_ready_ms", 0.0},
                                     {"peak_memory_bytes", 1048576}, {"attempts", 1}}},
     };
 }
