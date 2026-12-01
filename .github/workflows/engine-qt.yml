@@ -12,12 +12,16 @@ name: engine-qt
 on:
   push:
     branches: [cpp/stage1-qt, cpp/stage1]
+    # Everything this workflow builds, stages or tests against: the whole engine (stage.py builds
+    # and stages it for T-2 and T-9), and the repository files outside engine/ that the engine's
+    # configure reads through MIE_REPO_ROOT: the pinned data (engine/CMakeLists.txt mie_pin_data:
+    # data/, config/, trust/) and the top-level rule folder it checks against the shipped rules.
     paths:
-      - "engine/ui/**"
-      - "engine/include/**"
-      - "engine/src/channel/**"
-      - "engine/src/core/result.cpp"
-      - "engine/src/service/**"
+      - "engine/**"
+      - "data/**"
+      - "config/**"
+      - "trust/**"
+      - "rules/**"
       - ".github/workflows/engine-qt.yml"
   workflow_dispatch:
 
