@@ -8,6 +8,7 @@
 #include <iterator>
 #include <map>
 #include <span>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -173,7 +174,7 @@ bool Store::add(const fs::path& path, const std::string& expected_sha256, const 
     io::IoError io_error;
     const std::unique_ptr<io::File> file = io::open_regular(path, io_error);
     if (!file) {
-        error = "it cannot be quarantined: " + io::to_string(io_error.code);
+        error = std::string("it cannot be quarantined: ") + io::to_string(io_error.code);
         return false;
     }
     // Before any byte is copied: nobody may write to it until it is removed (Windows); what must
@@ -208,7 +209,7 @@ bool Store::add(const fs::path& path, const std::string& expected_sha256, const 
         const std::int64_t got = file->read_at(done, chunk, io_error);
         if (got < 0) {
             data->abandon();
-            error = "reading it failed: " + io::to_string(io_error.code);
+            error = std::string("reading it failed: ") + io::to_string(io_error.code);
             return false;
         }
         if (got == 0) {
@@ -333,7 +334,7 @@ bool Store::restore(const std::string& id, fs::path& restored_to, std::string& e
         const std::int64_t got = stored->read_at(done, chunk, io_error);
         if (got < 0) {
             target->abandon();
-            error = "reading the stored bytes failed: " + io::to_string(io_error.code);
+            error = std::string("reading the stored bytes failed: ") + io::to_string(io_error.code);
             return false;
         }
         if (got == 0) {
