@@ -97,6 +97,54 @@ def inodes_in_table(path: str, column: int) -> set[str] | str:
     return found
 
 
+def socket_inodes_of(pid: int) -> frozenset[str]:
+    """The socket inodes `pid` holds now (from /proc/<pid>/fd)."""
+    found: set[str] = set()
+    fd_dir = f"/proc/{pid}/fd"
+    for fd in os.listdir(fd_dir):
+        try:
+            target = os.readlink(os.path.join(fd_dir, fd))
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            found.add(target[len("socket:[") : -1])
+    return frozenset(found)
+
+
+def wait_for_stable_sockets(pid: int, reads: int = 3, gap_s: float = 0.2, limit_s: float = 10.0) -> tuple[bool, list[list[str]]]:
+    """Wait until `pid` holds the same socket set in `reads` reads `gap_s` apart, at most `limit_s`.
+    At 8c753fb the connection of a scan that had just ended was still closing when the check read it
+    (measured at d1a06bd, L-7); the check must judge the settled set (reviewer r-01)."""
+    deadline = time.monotonic() + limit_s
+    history: list[frozenset[str]] = []
+    while True:
+        history.append(socket_inodes_of(pid))
+        last = history[-reads:]
+        if len(last) == reads and all(s == last[0] for s in last):
+            return True, [sorted(s) for s in last]
+        if time.monotonic() >= deadline:
+            return False, [sorted(s) for s in last]
+        time.sleep(gap_s)
+
+
+def sockets_outside_own_unix(pid: int) -> list[str]:
+    """Stricter than non_unix_sockets_of: every socket of `pid` must be in its OWN /proc/<pid>/net/unix,
+    and none may be in one of its non-unix tables; each exception is named."""
+    problems: list[str] = []
+    inodes = socket_inodes_of(pid)
+    tables = {name: inodes_in_table(f"/proc/{pid}/net/{name}", col) for name, col in SOCKET_TABLES}
+    own_unix = tables["unix"]
+    if isinstance(own_unix, str):
+        return [f"the service's /proc/{pid}/net/unix is {own_unix}"]
+    for inode in sorted(inodes):
+        if inode not in own_unix:
+            problems.append(f"inode {inode} is not in the service's own /proc/{pid}/net/unix")
+        for name, table in tables.items():
+            if name != "unix" and not isinstance(table, str) and inode in table:
+                problems.append(f"inode {inode} is in the service's /proc/{pid}/net/{name}")
+    return problems
+
+
 def describe_sockets(pid: int) -> str:
     """Diagnostic only, never a verdict: each socket of `pid` with its fd numbers and the tables that
     list it (the process's own /proc/<pid>/net/* and this test's /proc/net/unix), and the `ss -axp`
@@ -229,15 +277,26 @@ def run_normal_user_smoke(
         if sc.returncode != 0 or not sc.stdout.startswith("CLEAN"):
             return False, f"mie scan of a plain text file: rc={sc.returncode} out={sc.stdout!r} err={sc.stderr!r}"
 
-        total_sock, non_unix = non_unix_sockets_of(svc.pid)
-        if total_sock < 1 or non_unix != 0:
-            # The verdict is unchanged; on failure every socket is named twice, 1 s apart (r-01).
+        def socket_diag() -> str:
+            # On failure every socket is named twice, 1 s apart (r-01).
             first = describe_sockets(svc.pid)
             time.sleep(1)
             second = describe_sockets(svc.pid)
+            return f"SOCKET-DIAG read 1: {first}; SOCKET-DIAG read 2 (1 s later): {second}"
+
+        # The scan's own connection may still be closing: judge the settled socket set only.
+        settled, last_sets = wait_for_stable_sockets(svc.pid)
+        if not settled:
+            return False, (
+                f"socket check failed: the service's socket set did not settle within 10 s "
+                f"(last reads, 200 ms apart: {last_sets}); {socket_diag()}"
+            )
+        total_sock, non_unix = non_unix_sockets_of(svc.pid)
+        outside = sockets_outside_own_unix(svc.pid)
+        if total_sock < 1 or non_unix != 0 or outside:
             return False, (
                 f"socket check failed: total_sockets={total_sock}, non_unix_sockets={non_unix}"
-                f"; SOCKET-DIAG read 1: {first}; SOCKET-DIAG read 2 (1 s later): {second}"
+                f"{'; ' + '; '.join(outside) if outside else ''}; {socket_diag()}"
             )
 
         shut = subprocess.run([str(mie_bin), "shutdown"], capture_output=True, text=True, timeout=10)
@@ -254,7 +313,8 @@ def run_normal_user_smoke(
     return (
         True,
         f"uid={os.geteuid()} {ver.stdout.strip()!r}, ping/status ok (engine ready, rules ON), plain file CLEAN, "
-        f"sockets=(unix={total_sock}, non_unix={non_unix}), {ldd_detail}",
+        f"sockets=(unix={total_sock}, non_unix={non_unix}; set settled over 3 reads 200 ms apart, "
+        f"every one in the service's own unix table, none in another), {ldd_detail}",
     )
 
 
