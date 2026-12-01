@@ -276,15 +276,20 @@ def main():
                   "'owner=' + $a.GetOwner($sid).Value; "
                   "$a.Access | ForEach-Object { 'ace=' + $_.IdentityReference.Translate($sid).Value + ' ' + $_.AccessControlType }"
                   % store)
-            got = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps], capture_output=True,
-                                 text=True, timeout=120).stdout
+            # PowerShell 7, as the packaging tests use. Windows PowerShell 5.1 started from the CI step's pwsh
+            # could not load Get-AuthenticodeSignature's module (packaging P-11d); Q-9's empty 'protected='
+            # at ff60dde fits Get-Acl, from the same module, failing the same way. stderr is shown on failure.
+            ran = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-Command', ps], capture_output=True,
+                                 text=True, timeout=120)
+            got = ran.stdout
             fields = [line.strip() for line in got.splitlines() if '=' in line]
             me = next((f[3:] for f in fields if f.startswith('me=')), None)
             aces = [f[4:] for f in fields if f.startswith('ace=')]
             only_user = (me is not None and 'protected=True' in fields and f'owner={me}' in fields and aces
                          and all(a == f'{me} Allow' for a in aces))
             check('Q-9 the store folder: protected, owned by the user, every entry the user\'s SID (read back)',
-                  code == 0 and only_user, f'({fields})')
+                  code == 0 and only_user,
+                  f'({fields})' + ('' if only_user else f' rc {ran.returncode} stderr {ran.stderr[-300:]!r}'))
         else:
             st = os.lstat(store)
             files = [os.lstat(os.path.join(store, n)) for n in os.listdir(store)]
