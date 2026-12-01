@@ -98,7 +98,9 @@ def capped(line: dict) -> bool:
 
 
 def run_powershell(script: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+    # PowerShell 7, as P-9 and P-10 use. Windows PowerShell 5.1 started from the workflow's pwsh step
+    # could not load Get-AuthenticodeSignature (CouldNotAutoloadMatchingModule, engine-pkg on 48ccbd2).
+    return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
                           capture_output=True, text=True, timeout=120)
 
 
@@ -178,8 +180,8 @@ def run_cap_cases(mie_exe: Path, probe_exe: Path | None, repo: Path, roots_sha25
         else:
             cer = tmp / "leaf.cer"
             # The leaf certificate is taken from the file's own embedded signature (the one the cap was
-            # decided on), not from Get-AuthenticodeSignature: at 8d38d94 that returned no
-            # SignerCertificate for the capped file (InvokeMethodOnNull). What it reports is printed.
+            # decided on). Get-AuthenticodeSignature is only reported beside it. At 48ccbd2 it did not load in
+            # Windows PowerShell 5.1 (see run_powershell); the InvokeMethodOnNull at 8d38d94 fits that cause.
             exported = run_powershell(
                 f"$ErrorActionPreference = 'Stop'; $a = Get-AuthenticodeSignature -LiteralPath '{first}'; "
                 f"Write-Output ('Get-AuthenticodeSignature: status ' + $a.Status + ', signer certificate present ' + "
