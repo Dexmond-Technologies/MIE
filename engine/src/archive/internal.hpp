@@ -30,7 +30,7 @@ using Bytes = std::span<const std::uint8_t>;
 using Buffer = std::vector<std::uint8_t>;
 
 // Appends bytes to a buffer by resize and memcpy. (vector::insert of a byte range is reported by
-// GCC 14 as a false -Wstringop-overflow, an error with -Werror; node4's night of 2026-11-23.)
+// GCC 14 as a false -Wstringop-overflow, an error with -Werror.)
 // `more` may not be a view into `out` itself (resize would move the bytes it points at); such a
 // call is handled by copying `more` first (reviewer's note on d495ce2; no caller does it today).
 inline void append(Buffer& out, Bytes more) {

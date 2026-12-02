@@ -664,7 +664,7 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
     if acl_paths_found:
         l9_errors.append(f"ACLs left in the installed tree: {acl_paths_found}")
 
-    # The postinst never follows a symlink out of its tree (COMMANDER_SEAT B-5164, r-01): with
+    # The postinst never follows a symlink out of its tree: with
     # /opt/dexmond-mie replaced by a symlink to a scratch folder that carries an ACL, the postinst
     # must refuse, and the scratch folder's ACL must be unchanged. The real folder is put back after.
     with tempfile.TemporaryDirectory(prefix="mie-postinst-") as ctl_dir:

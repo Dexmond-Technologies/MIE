@@ -16,7 +16,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-EICAR_DIR = os.environ.get('MIE_EICAR_DIR', '/home/r/Downloads/EICAR-for-MIE')
+EICAR_DIR = os.environ.get('MIE_EICAR_DIR', '')
 EICAR_FILES = ('eicar.com', 'eicar.com.txt', 'eicar_com.zip', 'eicar_com2.zip')
 
 

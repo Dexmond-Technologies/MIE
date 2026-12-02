@@ -12,7 +12,7 @@ build-pkg/corpus-tools/mie-corpus-tools-<short sha>/ with:
     stage-1 data and of the parity data);
 and packs it as build-pkg/corpus-out/mie-corpus-tools-<short sha>-linux-x86_64.tar.gz plus .sha256.
 
-The corpus runs (reviewer's §19, B-4737; COMMANDER_SEAT starts them from a recipe) use:
+The corpus runs use:
   BEFORE (parity): mie-worker-run --worker ./mie-worker --scoring data-parity/scoring.json
                    --reputation data-parity/reputation.json --rules data-parity/rules ...
   AFTER (stage 1): mie-worker-run --worker ./mie-worker --release-data ./data ...

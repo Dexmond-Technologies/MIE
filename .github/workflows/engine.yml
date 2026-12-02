@@ -149,7 +149,7 @@ jobs:
           MIE_ARCHIVE_REFERENCE_IN: ${{ runner.temp }}/set-s-reference/archive.reference.jsonl
         run: ctest --test-dir build -C Release --verbose --timeout 3600
       # A nightly's archive_parity seed re-run here on Python 3.12.16 (manual runs only), to tell a
-      # difference of the readers from a difference of node4's Python.
+      # difference of the readers from a difference of the nightly build host's Python.
       - name: archive_parity with a given seed (manual run)
         if: ${{ always() && runner.os == 'Linux' && inputs.archive_seed != '' }}
         shell: bash
@@ -165,9 +165,8 @@ jobs:
           grep -E '^(archive_parity|[a-z_]+: compared|inputs|differences explained|KD-1 checks)' archive-seed.log
           echo "exit code $code"
           exit $code
-      # Named inputs of a seed REGENERATED (not node4's original bytes) with the generator of
-      # 4cb5f6a, hashed, and run through this commit's engine and the 3.12.16 reference (reviewer
-      # r-01, item 15, B-4448 and its 3(c) terms). Manual runs only.
+      # Named inputs of a seed REGENERATED (not the nightly host's original bytes) with the generator of
+      # 4cb5f6a, hashed, and run through this commit's engine and the 3.12.16 reference. Manual runs only.
       - name: Regenerate, hash and compare named archive inputs (manual run)
         if: ${{ always() && runner.os == 'Linux' && inputs.archive_seed != '' && inputs.variant_numbers != '' }}
         shell: bash
@@ -496,9 +495,8 @@ jobs:
           retention-days: 7
 
   build-gcc14:
-    # node4 (the nightly's machine) compiles with GCC 14, which reports warnings the hosted
-    # compilers (GCC 13 and 15, MSVC) do not (run of 2026-11-23); warnings are errors, so every
-    # push builds the whole engine with GCC 14 too. Build only; the tests run in build-test.
+    # Build with GCC 14, which reports warnings other hosted compilers (GCC 13/15, MSVC) may not;
+    # warnings are errors, so every push builds the whole engine with GCC 14 too. Build only; tests run in build-test.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -539,11 +537,11 @@ jobs:
           cmake --build build --parallel 4
 
   signature-recipe:
-    # The recipe for the run on real signed files on the corpus machine (Ubuntu 24.04, gcc 13,
-    # Python 3.12.3 by COMMANDER_SEAT's report), run here first on the same system with its own
+    # The recipe for the run on real signed files on an Ubuntu 24.04 corpus host (gcc 13,
+    # Python 3.12.3), run here first on the same system with its own
     # compiler and Python: engine/tools/parity/build_signature_probe.sh, then the selection and
     # the comparison on set S's executables (generated, harmless). The built probe is kept as an
-    # artifact with its SHA-256, so the corpus machine may take it instead of building.
+    # artifact with its SHA-256, so the corpus host may take it instead of building.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
