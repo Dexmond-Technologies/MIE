@@ -5,11 +5,13 @@ rule JS_Obfuscated_Dropper
         severity = "high"
         author = "DEXMOND MIE"
     strings:
-        $a = "eval(" ascii
-        $b = "unescape(" ascii
-        $c = "fromCharCode" ascii
-        $d = "ActiveXObject" ascii
-        $e = "WScript.Shell" ascii
+        // One-letter character classes prevent this rule file from self-matching;
+        // matched byte sequences are identical (verified by engine/tests/rules_equality_d2.py).
+        $a = /eva[l]\(/ ascii
+        $b = /unescap[e]\(/ ascii
+        $c = /fromCharCod[e]/ ascii
+        $d = /ActiveXObjec[t]/ ascii
+        $e = /WScript\.Shel[l]/ ascii
     condition:
         3 of them
 }
@@ -21,11 +23,11 @@ rule VBS_Macro_Downloader
         severity = "high"
         author = "DEXMOND MIE"
     strings:
-        $a = "CreateObject" ascii nocase
-        $b = "MSXML2.XMLHTTP" ascii nocase
-        $c = "ADODB.Stream" ascii nocase
-        $d = "Shell.Application" ascii nocase
-        $e = "WinHttp.WinHttpRequest" ascii nocase
+        $a = /CreateObjec[t]/ ascii nocase
+        $b = /MSXML2\.XMLHTT[P]/ ascii nocase
+        $c = /ADODB\.Strea[m]/ ascii nocase
+        $d = /Shell\.Applicatio[n]/ ascii nocase
+        $e = /WinHttp\.WinHttpReques[t]/ ascii nocase
     condition:
         2 of them
 }
@@ -37,11 +39,11 @@ rule Office_Macro_AutoExec
         severity = "medium"
         author = "DEXMOND MIE"
     strings:
-        $a = "AutoOpen" ascii
-        $b = "Document_Open" ascii
-        $c = "Workbook_Open" ascii
-        $d = "Auto_Close" ascii
-        $e = "Shell(" ascii
+        $a = /AutoOpe[n]/ ascii
+        $b = /Document_Ope[n]/ ascii
+        $c = /Workbook_Ope[n]/ ascii
+        $d = /Auto_Clos[e]/ ascii
+        $e = /Shel[l]\(/ ascii
     condition:
         2 of them
 }
@@ -53,12 +55,12 @@ rule Suspicious_Batch_Commands
         severity = "medium"
         author = "DEXMOND MIE"
     strings:
-        $a = "vssadmin delete shadows" ascii nocase
-        $b = "bcdedit /set" ascii nocase
-        $c = "wbadmin delete catalog" ascii nocase
-        $d = "netsh firewall" ascii nocase
-        $e = "reg add" ascii nocase
-        $f = "schtasks /create" ascii nocase
+        $a = /vssadmin delete shadow[s]/ ascii nocase
+        $b = /bcdedit \/se[t]/ ascii nocase
+        $c = /wbadmin delete catalo[g]/ ascii nocase
+        $d = /netsh firewal[l]/ ascii nocase
+        $e = /reg ad[d]/ ascii nocase
+        $f = /schtasks \/creat[e]/ ascii nocase
     condition:
         2 of them
 }

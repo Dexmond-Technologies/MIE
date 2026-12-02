@@ -22,11 +22,13 @@ rule PowerShell_Encoded_Command
         severity = "high"
         author = "DEXMOND MIE"
     strings:
-        $ps = "powershell" ascii nocase
-        $enc1 = "-encodedcommand" ascii nocase
-        $enc2 = "-enc " ascii nocase
-        $hidden = "-windowstyle hidden" ascii nocase
-        $bypass = "-executionpolicy bypass" ascii nocase
+        // One-letter character classes prevent this rule file from self-matching;
+        // matched byte sequences are identical (verified by engine/tests/rules_equality_d2.py).
+        $ps = /powershel[l]/ ascii nocase
+        $enc1 = /-encodedcomman[d]/ ascii nocase
+        $enc2 = /-en[c] / ascii nocase
+        $hidden = /-windowstyle hidde[n]/ ascii nocase
+        $bypass = /-executionpolicy bypas[s]/ ascii nocase
     condition:
         $ps and any of ($enc1, $enc2, $hidden, $bypass)
 }

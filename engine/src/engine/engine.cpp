@@ -13,6 +13,7 @@
 
 #include "mie/entropy.hpp"
 #include "mie/hash.hpp"
+#include "mie/internal_literal.hpp"
 #include "mie/io.hpp"
 #include "mie/pe.hpp"
 #include "mie/pe_analysis.hpp"
@@ -463,7 +464,8 @@ Engine::Outcome Engine::scan_oversize(std::span<const std::uint8_t> head, std::s
     if (is_pe_data(head)) {
         const pe::Image image = pe::parse(head);
         if (image.parsed) {
-            const pe::ImportAnalysis imports = pe::analyze_imports(image);
+            const pe::ImportAnalysis imports =
+                pe::analyze_imports(image, pe::AnalysisOptions{options_.d2_import_precision});
             for (const std::string& chain : imports.api_chains) {
                 scorer.add_finding("api_chain", "Behavioral API Chain detected: " + chain);
             }
@@ -596,7 +598,8 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     // --- Executable analysis (core.py:180-256) ---
     std::vector<strings::Span> import_name_spans;
     if (pe_parsed) {
-        const pe::Analysis analysis = pe::analyze(image, data, packer_rules);
+        const pe::Analysis analysis =
+            pe::analyze(image, data, packer_rules, pe::AnalysisOptions{options_.d2_import_precision});
         for (const pe::Range& range : analysis.scored_import_name_spans) {
             import_name_spans.emplace_back(range.begin, range.end);
         }
@@ -696,7 +699,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     // again; the suppression applies only when such entries exist. ---
     const strings::Indicators indicators = strings::scan(buffer, import_name_spans, strings_options_of(options_));
     if (indicators.powershell) {
-        scorer.add_finding("suspicious_string", "Suspicious strings (powershell)");
+        scorer.add_finding("suspicious_string", std::string(MIE_INTERNAL_STR("Suspicious strings (powershell)")));
     }
     if (indicators.suspicious_api) {
         scorer.add_finding("suspicious_string", "Suspicious strings (suspicious_api)");

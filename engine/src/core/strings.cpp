@@ -1,7 +1,10 @@
 #include "mie/strings.hpp"
 
 #include <algorithm>
+#include <array>
 #include <string_view>
+
+#include "mie/internal_literal.hpp"
 
 namespace mie::strings {
 
@@ -51,8 +54,8 @@ bool contains_nocase(std::span<const char> text, std::string_view needle) {
 // prefix of "odedcommand"; then not a word character and not a dash. Only the longest
 // matching prefix can satisfy the last condition (a shorter one is followed by a letter).
 bool enc_token_at(std::span<const char> text, std::size_t after_dashes) {
-    static constexpr std::string_view rest = "odedcommand";
-    if (!at_nocase(text, after_dashes, "enc")) {
+    const std::string_view rest = MIE_INTERNAL_STR("odedcommand");
+    if (!at_nocase(text, after_dashes, MIE_INTERNAL_STR("enc"))) {
         return false;
     }
     std::size_t pos = after_dashes + 3;
@@ -86,18 +89,21 @@ bool has_enc_token(std::span<const char> text) {
 }  // namespace
 
 bool has_powershell(std::span<const char> text) {
-    return contains_nocase(text, "powershell") || contains_nocase(text, "pwsh") || has_enc_token(text);
+    return contains_nocase(text, MIE_INTERNAL_STR("powershell")) ||
+           contains_nocase(text, MIE_INTERNAL_STR("pwsh")) || has_enc_token(text);
 }
 
 bool has_suspicious_api(std::span<const char> text) {
-    return contains_nocase(text, "virtualalloc") || contains_nocase(text, "createremotethread") ||
-           contains_nocase(text, "writeprocessmemory") || contains_nocase(text, "ldrloaddll") ||
-           contains_nocase(text, "reflectiveloader");
+    return contains_nocase(text, MIE_INTERNAL_STR("virtualalloc")) ||
+           contains_nocase(text, MIE_INTERNAL_STR("createremotethread")) ||
+           contains_nocase(text, MIE_INTERNAL_STR("writeprocessmemory")) ||
+           contains_nocase(text, MIE_INTERNAL_STR("ldrloaddll")) ||
+           contains_nocase(text, MIE_INTERNAL_STR("reflectiveloader"));
 }
 
 bool has_b64_executable(std::span<const char> text) {
     // TVqQAAMAAAA4A[A-Za-z0-9+/=]+ : case-sensitive, at least one base64 character after it.
-    static constexpr std::string_view marker = "TVqQAAMAAAA4A";
+    const std::string_view marker = MIE_INTERNAL_STR("TVqQAAMAAAA4A");
     if (text.size() <= marker.size()) {
         return false;
     }
@@ -113,12 +119,13 @@ bool has_b64_executable(std::span<const char> text) {
 bool has_obfuscated_script(std::span<const char> text) {
     // (\[char\[\]\]|Invoke-Expression|iex\s*\(|FromBase64String|Bypass\s+-noprofile), ignoring case.
     // Inside a run the only white-space character is the space.
-    if (contains_nocase(text, "[char[]]") || contains_nocase(text, "invoke-expression") ||
-        contains_nocase(text, "frombase64string")) {
+    if (contains_nocase(text, MIE_INTERNAL_STR("[char[]]")) ||
+        contains_nocase(text, MIE_INTERNAL_STR("invoke-expression")) ||
+        contains_nocase(text, MIE_INTERNAL_STR("frombase64string"))) {
         return true;
     }
     for (std::size_t i = 0; i < text.size(); ++i) {
-        if (at_nocase(text, i, "iex")) {
+        if (at_nocase(text, i, MIE_INTERNAL_STR("iex"))) {
             std::size_t pos = i + 3;
             while (pos < text.size() && text[pos] == ' ') {
                 ++pos;
@@ -127,14 +134,14 @@ bool has_obfuscated_script(std::span<const char> text) {
                 return true;
             }
         }
-        if (at_nocase(text, i, "bypass")) {
+        if (at_nocase(text, i, MIE_INTERNAL_STR("bypass"))) {
             std::size_t pos = i + 6;
             std::size_t spaces = 0;
             while (pos < text.size() && text[pos] == ' ') {
                 ++pos;
                 ++spaces;
             }
-            if (spaces > 0 && at_nocase(text, pos, "-noprofile")) {
+            if (spaces > 0 && at_nocase(text, pos, MIE_INTERNAL_STR("-noprofile"))) {
                 return true;
             }
         }
@@ -146,7 +153,9 @@ bool has_b64_executable_fixed(std::span<const char> text) {
     // D-1 (F-1): TVqQAAMAAAAEAAAA, TVpQAAIAA or TVoAAAAAA (the base64 of the real "MZ" header forms),
     // case-sensitive, followed by at least 24 base64 characters. The reference's typo prefix
     // "TVqQAAMAAAA4A" no longer counts on its own.
-    static constexpr std::string_view prefixes[] = {"TVqQAAMAAAAEAAAA", "TVpQAAIAA", "TVoAAAAAA"};
+    const std::array<std::string_view, 3> prefixes{MIE_INTERNAL_STR("TVqQAAMAAAAEAAAA"),
+                                                   MIE_INTERNAL_STR("TVpQAAIAA"),
+                                                   MIE_INTERNAL_STR("TVoAAAAAA")};
     constexpr std::size_t kFollowing = 24;
     for (const std::string_view prefix : prefixes) {
         if (text.size() < prefix.size() + kFollowing) continue;

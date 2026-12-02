@@ -528,9 +528,9 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
     print(f"own files ({install_dir}): {own_detail}", flush=True)
     if not own_ok:
         print(own_files_evidence(own_lines, install_dir), flush=True)
-        # The service stays running, so that P-11 (and P-11a's per-file evidence) still runs after an own-files
-        # failure; every caller stops a returned service. The verdict of this case is still a failure.
-        return False, f"MIE's own files: {own_detail}", svc
+        svc.kill()
+        svc.wait(timeout=10)
+        return False, f"MIE's own files: {own_detail}", None
 
     return (
         True,

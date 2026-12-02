@@ -256,6 +256,7 @@ TEST_CASE("the stage 1 table: profile stage1, the cap's shipped checks on, D-1 o
     REQUIRE(s.profile == "stage1");
     REQUIRE_FALSE(s.switches.never_clean_when_incomplete);      // its own step, after D-5
     REQUIRE(s.switches.d1_fixed_b64_executable);                // D-1: switched on (its step)
+    REQUIRE(s.switches.d2_import_precision);                    // D-2: import precision switched on
     REQUIRE_FALSE(s.switches.signature.verify_every_entry);     // D-13: its own step
     REQUIRE_FALSE(s.switches.signature.accept_unread_fields);   // D-17..D-23: the shipped cap's strict checks
     REQUIRE_FALSE(s.switches.signature.signer_by_second_lookup);
@@ -294,5 +295,37 @@ TEST_CASE("the switches object is closed: unknown, missing or non-boolean switch
         nlohmann::json j = nlohmann::json::parse(table_text());
         j.erase("switches");
         refused(j.dump(), "scoring table: missing or not an object: switches");
+    }
+}
+
+TEST_CASE("D-2 import precision caps minor-only imports at 25 in stage 1 while keeping major chains at 35", "[scoring]") {
+    mie::ScoringTable s;
+    std::string error;
+    REQUIRE(mie::load_scoring_table(stage1_table_text(), s, error));
+    {
+        mie::Scorer scorer(s);
+        scorer.add_finding("api_chain_minor", "Persistence");
+        scorer.add_finding("api_chain_minor", "Privilege");
+        scorer.add_finding("dynamic_resolution_chain", "Dynamic");
+        scorer.add_finding("suspicious_import", "AdjustTokenPrivileges");
+        REQUIRE(scorer.family_scores().at("imports") == 25);
+        REQUIRE(scorer.score() == 25);
+        REQUIRE(scorer.verdict() == "SUSPICIOUS (LOW)");
+    }
+    {
+        mie::Scorer scorer(s);
+        scorer.add_finding("api_chain", "Process Injection");
+        scorer.add_finding("suspicious_import", "VirtualAllocEx");
+        REQUIRE(scorer.family_scores().at("imports") == 35);
+        REQUIRE(scorer.score() == 35);
+        REQUIRE(scorer.verdict() == "SUSPICIOUS (MEDIUM)");
+    }
+    {
+        mie::Scorer scorer(s);
+        scorer.add_finding("yara_match", "Process_Injection_APIs", 20, "imports");
+        scorer.add_finding("suspicious_import", "VirtualAllocEx");
+        REQUIRE(scorer.family_scores().at("imports") == 30);
+        REQUIRE(scorer.score() == 30);
+        REQUIRE(scorer.verdict() == "SUSPICIOUS (MEDIUM)");
     }
 }

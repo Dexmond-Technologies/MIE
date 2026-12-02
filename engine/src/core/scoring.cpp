@@ -85,7 +85,8 @@ bool read_switches(const json& table, ProfileSwitches& out, std::string& error) 
     top.erase("signature");
     if (!read_closed_booleans(top, "switches",
                               {{"never_clean_when_incomplete", &s.never_clean_when_incomplete},
-                               {"d1_fixed_b64_executable", &s.d1_fixed_b64_executable}},
+                               {"d1_fixed_b64_executable", &s.d1_fixed_b64_executable},
+                               {"d2_import_precision", &s.d2_import_precision}},
                               error)) {
         return false;
     }
@@ -267,16 +268,30 @@ std::string Scorer::family_of(const Finding& finding) const {
 
 std::map<std::string, int> Scorer::family_scores() const {
     std::map<std::string, int> totals;
+    bool has_high_import = false;
     for (const Finding& finding : findings_) {
         if (finding.floor) {
             continue;
         }
-        totals[family_of(finding)] += finding.weight;
+        const std::string fam = family_of(finding);
+        totals[fam] += finding.weight;
+        if (fam == "imports" &&
+            (finding.category == "api_chain" || (finding.category == "yara_match" && finding.weight >= 20))) {
+            has_high_import = true;
+        }
     }
     for (auto& [family, total] : totals) {
         const auto cap = table_.family_caps.find(family);
         if (cap != table_.family_caps.end()) {
-            total = std::min(total, cap->second);
+            int limit = cap->second;
+            // D-2 import precision (stage 1): routine/minor import signals alone (Persistence,
+            // Privilege Adjustment, Dynamic API Resolution, suspicious_import) stay LOW (<= 25)
+            // unless accompanied by a major behavioral chain, high-severity import rule, or a
+            // corroborating finding in another family.
+            if (table_.switches.d2_import_precision && family == "imports" && !has_high_import) {
+                limit = std::min(limit, 25);
+            }
+            total = std::min(total, limit);
         }
     }
     return totals;

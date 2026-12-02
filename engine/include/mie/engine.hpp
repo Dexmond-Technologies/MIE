@@ -64,6 +64,8 @@ struct EngineOptions {
     bool never_clean_when_incomplete = false;
     // D-1 (F-1): the real base64 executable prefixes instead of the reference's typo.
     bool d1_fixed_b64_executable = false;
+    // D-2 import precision: keylogging chain requires key-capture API; minor-only imports cap 25.
+    bool d2_import_precision = false;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

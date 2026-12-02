@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "mie/entropy.hpp"
+#include "mie/internal_literal.hpp"
 
 namespace mie::pe {
 
@@ -14,34 +15,55 @@ namespace {
 using std::string_view;
 
 // ---- the reference's lists, copied exactly (line numbers: dexmond_mie/pe_analyzer.py at ff313e2) ----
+// Stored via MIE_INTERNAL_STR so MIE's own worker binary does not embed plaintext packer/API
+// indicator literals that trigger its own rules; runtime values are identical.
 
 // PACKER_SECTIONS, pe_analyzer.py:26-29
-constexpr std::array<string_view, 20> kPackerSections{
-    "upx0", "upx1", "upx2", ".upx", ".aspack", ".adata", ".themida",
-    ".vmp0", ".vmp1", ".vmp2", ".petite", ".nsp0", ".nsp1", ".mpress1",
-    ".mpress2", ".enigma1", ".enigma2", ".fsg", ".mew", ".y0da"};
+const std::array<string_view, 20>& packer_sections() {
+    static const std::array<string_view, 20> kList{
+        MIE_INTERNAL_STR("upx0"),     MIE_INTERNAL_STR("upx1"),     MIE_INTERNAL_STR("upx2"),
+        MIE_INTERNAL_STR(".upx"),     MIE_INTERNAL_STR(".aspack"),  MIE_INTERNAL_STR(".adata"),
+        MIE_INTERNAL_STR(".themida"), MIE_INTERNAL_STR(".vmp0"),    MIE_INTERNAL_STR(".vmp1"),
+        MIE_INTERNAL_STR(".vmp2"),    MIE_INTERNAL_STR(".petite"),  MIE_INTERNAL_STR(".nsp0"),
+        MIE_INTERNAL_STR(".nsp1"),    MIE_INTERNAL_STR(".mpress1"), MIE_INTERNAL_STR(".mpress2"),
+        MIE_INTERNAL_STR(".enigma1"), MIE_INTERNAL_STR(".enigma2"), MIE_INTERNAL_STR(".fsg"),
+        MIE_INTERNAL_STR(".mew"),     MIE_INTERNAL_STR(".y0da")};
+    return kList;
+}
 
 // SUSPICIOUS_IMPORTS, pe_analyzer.py:34-42
-constexpr std::array<string_view, 20> kSuspiciousImports{
-    "VirtualAllocEx", "WriteProcessMemory",
-    "ReadProcessMemory", "CreateRemoteThread", "CreateRemoteThreadEx",
-    "NtCreateThreadEx", "QueueUserAPC", "SetWindowsHookExA", "SetWindowsHookExW",
-    "LdrLoadDll",
-    "CheckRemoteDebuggerPresent", "NtQueryInformationProcess",
-    "AdjustTokenPrivileges", "CryptEncrypt", "CryptDecrypt",
-    "InternetOpenA", "InternetOpenUrlA", "URLDownloadToFileA", "URLDownloadToFileW",
-    "WinExec"};
-
-// CHAIN_ONLY_IMPORTS, pe_analyzer.py:52-55. The reference defines this set and never reads
-// it in pe_analyzer.py; it is kept here for the record and used by nothing.
-[[maybe_unused]] constexpr std::array<string_view, 11> kChainOnlyImports{
-    "LoadLibraryA", "LoadLibraryW", "GetProcAddress", "VirtualProtect", "VirtualAlloc",
-    "IsDebuggerPresent", "OpenProcessToken", "RegSetValueExA", "RegSetValueExW",
-    "ShellExecuteA", "ShellExecuteW"};
+const std::array<string_view, 20>& suspicious_imports() {
+    static const std::array<string_view, 20> kList{
+        MIE_INTERNAL_STR("VirtualAllocEx"),
+        MIE_INTERNAL_STR("WriteProcessMemory"),
+        MIE_INTERNAL_STR("ReadProcessMemory"),
+        MIE_INTERNAL_STR("CreateRemoteThread"),
+        MIE_INTERNAL_STR("CreateRemoteThreadEx"),
+        MIE_INTERNAL_STR("NtCreateThreadEx"),
+        MIE_INTERNAL_STR("QueueUserAPC"),
+        MIE_INTERNAL_STR("SetWindowsHookExA"),
+        MIE_INTERNAL_STR("SetWindowsHookExW"),
+        MIE_INTERNAL_STR("LdrLoadDll"),
+        MIE_INTERNAL_STR("CheckRemoteDebuggerPresent"),
+        MIE_INTERNAL_STR("NtQueryInformationProcess"),
+        MIE_INTERNAL_STR("AdjustTokenPrivileges"),
+        MIE_INTERNAL_STR("CryptEncrypt"),
+        MIE_INTERNAL_STR("CryptDecrypt"),
+        MIE_INTERNAL_STR("InternetOpenA"),
+        MIE_INTERNAL_STR("InternetOpenUrlA"),
+        MIE_INTERNAL_STR("URLDownloadToFileA"),
+        MIE_INTERNAL_STR("URLDownloadToFileW"),
+        MIE_INTERNAL_STR("WinExec")};
+    return kList;
+}
 
 // _LOADLIB, pe_analyzer.py:57
-constexpr std::array<string_view, 5> kLoadLib{
-    "LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW", "LdrLoadDll"};
+const std::array<string_view, 5>& load_lib_apis() {
+    static const std::array<string_view, 5> kList{
+        MIE_INTERNAL_STR("LoadLibraryA"), MIE_INTERNAL_STR("LoadLibraryW"), MIE_INTERNAL_STR("LoadLibraryExA"),
+        MIE_INTERNAL_STR("LoadLibraryExW"), MIE_INTERNAL_STR("LdrLoadDll")};
+    return kList;
+}
 
 // _EXEC, pe_analyzer.py:58-59
 constexpr std::array<string_view, 7> kExec{
@@ -49,9 +71,12 @@ constexpr std::array<string_view, 7> kExec{
     "CreateProcessA", "CreateProcessW", "WinExec"};
 
 // _ANTIDEBUG_EXTRA, pe_analyzer.py:61-62
-constexpr std::array<string_view, 4> kAntiDebugExtra{
-    "CheckRemoteDebuggerPresent", "NtQueryInformationProcess",
-    "ZwQueryInformationProcess", "NtSetInformationThread"};
+const std::array<string_view, 4>& antidebug_extra_apis() {
+    static const std::array<string_view, 4> kList{
+        MIE_INTERNAL_STR("CheckRemoteDebuggerPresent"), MIE_INTERNAL_STR("NtQueryInformationProcess"),
+        MIE_INTERNAL_STR("ZwQueryInformationProcess"), MIE_INTERNAL_STR("NtSetInformationThread")};
+    return kList;
+}
 
 // CHAIN_APIS, pe_analyzer.py:70-85: the start of a chain's description -> the APIs it is built from.
 struct ChainApis {
@@ -59,20 +84,30 @@ struct ChainApis {
     std::vector<string_view> apis;
 };
 
-const std::vector<ChainApis>& chain_apis() {
-    static const std::vector<ChainApis> table = [] {
+const std::vector<ChainApis>& chain_apis(bool d2_import_precision) {
+    const auto build = [](bool precision) {
         std::vector<ChainApis> t;
         t.push_back({"Process Injection Chain",                                   // :71-73
-                     {"VirtualAllocEx", "VirtualAlloc", "WriteProcessMemory", "NtWriteVirtualMemory",
-                      "CreateRemoteThread", "NtCreateThreadEx", "QueueUserAPC"}});
+                     {MIE_INTERNAL_STR("VirtualAllocEx"), MIE_INTERNAL_STR("VirtualAlloc"),
+                      MIE_INTERNAL_STR("WriteProcessMemory"), MIE_INTERNAL_STR("NtWriteVirtualMemory"),
+                      MIE_INTERNAL_STR("CreateRemoteThread"), MIE_INTERNAL_STR("NtCreateThreadEx"),
+                      MIE_INTERNAL_STR("QueueUserAPC")}});
         t.push_back({"Remote Download & Exec Chain",                              // :74-76
                      {"URLDownloadToFileA", "URLDownloadToFileW", "InternetOpenA", "InternetOpenUrlA",
                       "WinExec", "ShellExecuteA", "ShellExecuteW", "CreateProcessA", "CreateProcessW"}});
-        t.push_back({"System Hooking / Keylogging Chain",                         // :77-78
-                     {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetForegroundWindow"}});
+        if (precision) {
+            t.push_back({"System Hooking / Keylogging Chain",
+                         {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetKeyState",
+                          "GetKeyboardState", "GetRawInputData", "ToUnicode", "ToUnicodeEx", "ToAscii"}});
+        } else {
+            t.push_back({"System Hooking / Keylogging Chain",                     // :77-78
+                         {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetForegroundWindow"}});
+        }
         ChainApis dynamic{"Dynamic API Resolution Chain", {}};                    // :79-80
-        dynamic.apis.assign(kLoadLib.begin(), kLoadLib.end());
-        dynamic.apis.insert(dynamic.apis.end(), {"GetProcAddress", "VirtualAlloc", "VirtualProtect"});
+        const auto& ll = load_lib_apis();
+        dynamic.apis.assign(ll.begin(), ll.end());
+        dynamic.apis.insert(dynamic.apis.end(),
+                            {"GetProcAddress", MIE_INTERNAL_STR("VirtualAlloc"), "VirtualProtect"});
         t.push_back(std::move(dynamic));
         ChainApis persistence{"Persistence Chain", {"RegSetValueExA", "RegSetValueExW"}};  // :81
         persistence.apis.insert(persistence.apis.end(), kExec.begin(), kExec.end());
@@ -80,12 +115,15 @@ const std::vector<ChainApis>& chain_apis() {
         t.push_back({"Privilege Adjustment Chain",                                // :82-83
                      {"OpenProcessToken", "AdjustTokenPrivileges", "LookupPrivilegeValueA",
                       "LookupPrivilegeValueW"}});
-        ChainApis antidebug{"Anti-Debug Chain", {"IsDebuggerPresent"}};           // :84
-        antidebug.apis.insert(antidebug.apis.end(), kAntiDebugExtra.begin(), kAntiDebugExtra.end());
+        ChainApis antidebug{"Anti-Debug Chain", {MIE_INTERNAL_STR("IsDebuggerPresent")}};  // :84
+        const auto& ad = antidebug_extra_apis();
+        antidebug.apis.insert(antidebug.apis.end(), ad.begin(), ad.end());
         t.push_back(std::move(antidebug));
         return t;
-    }();
-    return table;
+    };
+    static const std::vector<ChainApis> parity_table = build(false);
+    static const std::vector<ChainApis> stage1_table = build(true);
+    return d2_import_precision ? stage1_table : parity_table;
 }
 
 // ---- helpers ----
@@ -240,7 +278,7 @@ std::optional<std::size_t> section_at_rva(const Image& image, std::int64_t rva) 
     return std::nullopt;
 }
 
-ImportAnalysis analyze_imports(const Image& image) {
+ImportAnalysis analyze_imports(const Image& image, const AnalysisOptions& options) {
     ImportAnalysis out;
     if (!image.parsed) {
         return out;
@@ -256,10 +294,12 @@ ImportAnalysis analyze_imports(const Image& image) {
     }
 
     // get_api_chains, pe_analyzer.py:216-239
-    if ((has(all, "VirtualAllocEx") || has(all, "VirtualAlloc")) &&
-        (has(all, "WriteProcessMemory") || has(all, "NtWriteVirtualMemory")) &&
-        (has(all, "CreateRemoteThread") || has(all, "NtCreateThreadEx") || has(all, "QueueUserAPC"))) {
-        out.api_chains.emplace_back("Process Injection Chain (VirtualAllocEx + WriteProcessMemory + Thread Creation)");
+    if ((has(all, MIE_INTERNAL_STR("VirtualAllocEx")) || has(all, MIE_INTERNAL_STR("VirtualAlloc"))) &&
+        (has(all, MIE_INTERNAL_STR("WriteProcessMemory")) || has(all, MIE_INTERNAL_STR("NtWriteVirtualMemory"))) &&
+        (has(all, MIE_INTERNAL_STR("CreateRemoteThread")) || has(all, MIE_INTERNAL_STR("NtCreateThreadEx")) ||
+         has(all, MIE_INTERNAL_STR("QueueUserAPC")))) {
+        out.api_chains.emplace_back(
+            MIE_INTERNAL_STR("Process Injection Chain (VirtualAllocEx + WriteProcessMemory + Thread Creation)"));
     }
     static constexpr std::array<string_view, 4> download{"URLDownloadToFileA", "URLDownloadToFileW",
                                                          "InternetOpenA", "InternetOpenUrlA"};
@@ -269,19 +309,25 @@ ImportAnalysis analyze_imports(const Image& image) {
         out.api_chains.emplace_back("Remote Download & Exec Chain (Internet API + Execution)");
     }
     static constexpr std::array<string_view, 2> hooks{"SetWindowsHookExA", "SetWindowsHookExW"};
-    static constexpr std::array<string_view, 2> capture{"GetAsyncKeyState", "GetForegroundWindow"};
-    if (has_any(all, hooks) && has_any(all, capture)) {
+    static constexpr std::array<string_view, 2> capture_parity{"GetAsyncKeyState", "GetForegroundWindow"};
+    static constexpr std::array<string_view, 7> capture_stage1{"GetAsyncKeyState", "GetKeyState",
+                                                               "GetKeyboardState", "GetRawInputData",
+                                                               "ToUnicode",        "ToUnicodeEx",
+                                                               "ToAscii"};
+    const bool has_capture =
+        options.d2_import_precision ? has_any(all, capture_stage1) : has_any(all, capture_parity);
+    if (has_any(all, hooks) && has_capture) {
         out.api_chains.emplace_back("System Hooking / Keylogging Chain (SetWindowsHookEx + Input Capture)");
     }
 
     // get_minor_api_chains, pe_analyzer.py:241-268
-    static constexpr std::array<string_view, 2> alloc_or_protect{"VirtualAlloc", "VirtualProtect"};
+    const std::array<string_view, 2> alloc_or_protect{MIE_INTERNAL_STR("VirtualAlloc"), "VirtualProtect"};
     static constexpr std::array<string_view, 2> reg_set{"RegSetValueExA", "RegSetValueExW"};
     static constexpr std::array<string_view, 2> lookup{"LookupPrivilegeValueA", "LookupPrivilegeValueW"};
-    if (has_any(all, kLoadLib) && has(all, "GetProcAddress")) {
+    if (has_any(all, load_lib_apis()) && has(all, "GetProcAddress")) {
         if (has_any(all, alloc_or_protect)) {
             out.minor_api_chains.emplace_back(
-                "Dynamic API Resolution Chain (LoadLibrary + GetProcAddress + VirtualAlloc/VirtualProtect)");
+                MIE_INTERNAL_STR("Dynamic API Resolution Chain (LoadLibrary + GetProcAddress + VirtualAlloc/VirtualProtect)"));
         } else if (out.total_imports <= kTinyImportTable) {
             out.minor_api_chains.emplace_back("Dynamic API Resolution Chain (LoadLibrary + GetProcAddress, only " +
                                               std::to_string(out.total_imports) + " imports)");
@@ -295,13 +341,15 @@ ImportAnalysis analyze_imports(const Image& image) {
         out.minor_api_chains.emplace_back("Privilege Adjustment Chain (OpenProcessToken + AdjustTokenPrivileges" +
                                           extra + ")");
     }
-    if (has(all, "IsDebuggerPresent") && has_any(all, kAntiDebugExtra)) {
-        out.minor_api_chains.emplace_back("Anti-Debug Chain (IsDebuggerPresent + a second anti-debug API)");
+    if (has(all, MIE_INTERNAL_STR("IsDebuggerPresent")) && has_any(all, antidebug_extra_apis())) {
+        out.minor_api_chains.emplace_back(
+            MIE_INTERNAL_STR("Anti-Debug Chain (IsDebuggerPresent + a second anti-debug API)"));
     }
 
     // get_suspicious_imports, pe_analyzer.py:180-187: sorted(set(...))
+    const auto& susp = suspicious_imports();
     for (const std::string& name : all) {  // a std::set iterates in sorted order
-        if (in_list(kSuspiciousImports, name)) {
+        if (in_list(susp, name)) {
             out.suspicious_imports.push_back(name);
         }
     }
@@ -309,13 +357,13 @@ ImportAnalysis analyze_imports(const Image& image) {
     // scored_import_names, pe_analyzer.py:189-198: imported names that are in SUSPICIOUS_IMPORTS
     // or belong to a chain that was reported (matched by the start of its description).
     NameSet scored;
-    for (const string_view name : kSuspiciousImports) {
+    for (const string_view name : susp) {
         scored.insert(std::string(name));
     }
     std::vector<std::string> reported = out.api_chains;
     reported.insert(reported.end(), out.minor_api_chains.begin(), out.minor_api_chains.end());
     for (const std::string& chain : reported) {
-        for (const ChainApis& entry : chain_apis()) {
+        for (const ChainApis& entry : chain_apis(options.d2_import_precision)) {
             if (starts_with(chain, entry.prefix)) {
                 for (const string_view api : entry.apis) {
                     scored.insert(std::string(api));
@@ -332,7 +380,7 @@ ImportAnalysis analyze_imports(const Image& image) {
 }
 
 Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
-                 const std::vector<std::string>& packer_rules) {
+                 const std::vector<std::string>& packer_rules, const AnalysisOptions& options) {
     Analysis out;
     out.valid = image.parsed;
     if (!image.parsed) {
@@ -347,7 +395,7 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
         out.section_entropy.push_back(bytes.empty() ? 0.0 : shannon_entropy(bytes));  // pefile get_entropy
     }
 
-    out.imports = analyze_imports(image);
+    out.imports = analyze_imports(image, options);
 
     // scored_import_name_spans, pe_analyzer.py:200-214: over EVERY import descriptor pefile
     // listed (not the dictionary of _get_imports), the name strings of scored imports.
@@ -372,8 +420,9 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
     // get_packer_sections, pe_analyzer.py:519-526. Lower-casing is ASCII only here; no
     // non-ASCII character lower-cases to a name of the list within the eight bytes of a
     // section name.
+    const auto& packers = packer_sections();
     for (const Section& section : image.sections) {
-        if (in_list(kPackerSections, ascii_lower(section.name))) {
+        if (in_list(packers, ascii_lower(section.name))) {
             out.packer_sections.push_back(section.name);
         }
     }
@@ -383,9 +432,11 @@ Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
         section_names_clean(image)) {
         std::optional<std::size_t> i0;
         std::optional<std::size_t> i1;
+        const string_view upx0_name = MIE_INTERNAL_STR("UPX0");
+        const string_view upx1_name = MIE_INTERNAL_STR("UPX1");
         for (std::size_t i = 0; i < count; ++i) {  // a later section of the same name wins, as in the dict
-            if (image.sections[i].name == "UPX0") i0 = i;
-            if (image.sections[i].name == "UPX1") i1 = i;
+            if (image.sections[i].name == upx0_name) i0 = i;
+            if (image.sections[i].name == upx1_name) i1 = i;
         }
         if (i0 && i1) {
             const Section& upx0 = image.sections[*i0];

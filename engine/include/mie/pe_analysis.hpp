@@ -97,12 +97,20 @@ struct Analysis {
 // `rva` is signed because the reference computes some RVAs by subtraction.
 std::optional<std::size_t> section_at_rva(const Image& image, std::int64_t rva);
 
+// The profile's choices for the analysis (design 7b; the parity profile: all false).
+struct AnalysisOptions {
+    // D-2 import precision: System Hooking / Keylogging Chain requires an actual keystroke-capture
+    // API (GetAsyncKeyState, GetKeyState, GetKeyboardState, GetRawInputData, ToUnicode/ToAscii)
+    // rather than GetForegroundWindow alone (common in legitimate Win32 GUI/installer code).
+    bool d2_import_precision = false;
+};
+
 // Import-table analysis only. For an image that did not parse it is empty.
-ImportAnalysis analyze_imports(const Image& image);
+ImportAnalysis analyze_imports(const Image& image, const AnalysisOptions& options = AnalysisOptions{});
 
 // Full analysis. `data` must be the buffer `image` was parsed from. `packer_rules` are the
 // names of the packer-category rules that matched the file (for confirmed_upx_sections).
 Analysis analyze(const Image& image, std::span<const std::uint8_t> data,
-                 const std::vector<std::string>& packer_rules);
+                 const std::vector<std::string>& packer_rules, const AnalysisOptions& options = AnalysisOptions{});
 
 }  // namespace mie::pe

@@ -96,6 +96,7 @@ DATA_FILE = os.path.join(REPO, 'engine', 'data', 'scoring.reference.json')
 PARITY_SWITCHES = {
     'never_clean_when_incomplete': False,
     'd1_fixed_b64_executable': False,
+    'd2_import_precision': False,
     'signature': {
         'verify_every_entry': False,
         'accept_unread_fields': True,
