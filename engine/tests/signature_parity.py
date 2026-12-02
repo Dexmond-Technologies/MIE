@@ -1040,6 +1040,20 @@ def d12_noise(size):
     return bytes(out[:size])
 
 
+def cert_table_alignment_padding(pe):
+    """Exact 8-byte zero alignment padding bytes outside the DER spans of `pe`'s certificate table.
+    Each WIN_CERTIFICATE entry is padded to an 8-byte boundary with 0..7 zero bytes; pe_reader
+    excludes only each entry's [pos, pos + 8 + der_len] DER span from overlay entropy."""
+    offset, size = struct.unpack_from('<II', pe, layout(pe)[1])
+    pos, end, pad = offset, offset + size, 0
+    while pos + 8 <= end:
+        dw_length = struct.unpack_from('<I', pe, pos)[0]
+        aligned = (dw_length + 7) & ~7
+        pad += min(pos + aligned, end) - (pos + dw_length)
+        pos += aligned
+    return pad
+
+
 def d12_part(signed_pe, tmp, roots_path, pinned, policy_path):
     """D-12 (design N-1): the certificate table is left out of the overlay entropy only when the
     signature over it was verified. Files: `signed` (8 KiB of high-entropy bytes after the section,
@@ -1093,10 +1107,11 @@ def d12_part(signed_pe, tmp, roots_path, pinned, policy_path):
                     size = int(found[0].split('PE overlay (', 1)[1].split(' bytes', 1)[0])
                 sizes[(label, record['path'])] = size
     print(f'D-12 overlay sizes (whole overlay {whole}): {sizes}')
-    required = [(('stage1', 'tampered.exe'), whole), (('without_d12', 'tampered.exe'), 8192),
+    cut = 8192 + cert_table_alignment_padding(signed_pe)
+    required = [(('stage1', 'tampered.exe'), whole), (('without_d12', 'tampered.exe'), cut),
                 (('parity', 'signed.exe'), None), (('parity', 'tampered.exe'), None)]
     if os.name != 'nt':
-        required.append((('stage1', 'signed.exe'), 8192))
+        required.append((('stage1', 'signed.exe'), cut))
     for key, want in required:
         ok = sizes.get(key) == want
         print(f"{'PASS' if ok else 'FAIL'}  D-12 {key[0]} {key[1]}: overlay measured {sizes.get(key)}, expected {want}")
@@ -1147,9 +1162,10 @@ def d13_part(two_entries, tmp, roots_path, pinned, policy_path):
         size = int(found[0].split('PE overlay (', 1)[1].split(' bytes', 1)[0]) if found else None
         seen[label] = (any(x['category'] == 'signature_cap' for x in record['findings']), size)
     print(f'D-13 (cap, overlay measured; whole overlay {whole}): {seen}')
+    cut = 8192 + cert_table_alignment_padding(two_entries)
     required = [('stage1', (False, whole)), ('parity', (True, None))]
     if os.name != 'nt':
-        required.append(('without_d13', (True, 8192)))
+        required.append(('without_d13', (True, cut)))
     for label, want in required:
         ok = seen.get(label) == want
         print(f"{'PASS' if ok else 'FAIL'}  D-13 {label}: (cap, overlay measured) {seen.get(label)}, expected {want}")
