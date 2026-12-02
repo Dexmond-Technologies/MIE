@@ -80,7 +80,9 @@ def build_tar_gz(
     return tar_path
 
 
-def compute_shlibs_depends(binaries: list[Path], work_dir: Path) -> str:
+def compute_shlibs_depends(
+    binaries: list[Path], work_dir: Path, private_lib_dir: Path | None = None
+) -> str:
     shlib_work = work_dir / "shlibdeps"
     if shlib_work.exists():
         shutil.rmtree(shlib_work)
@@ -89,7 +91,10 @@ def compute_shlibs_depends(binaries: list[Path], work_dir: Path) -> str:
         "Source: dexmond-mie\n\nPackage: dexmond-mie\nArchitecture: amd64\nDescription: temp\n",
         encoding="utf-8",
     )
-    cmd = ["dpkg-shlibdeps", "-O", *[str(b) for b in binaries]]
+    cmd = ["dpkg-shlibdeps", "-O"]
+    if private_lib_dir is not None and private_lib_dir.is_dir():
+        cmd.extend([f"-l{private_lib_dir}", "--ignore-missing-info"])
+    cmd.extend(str(b) for b in binaries)
     out = subprocess.run(
         cmd, cwd=str(shlib_work), check=True, capture_output=True, text=True
     )
@@ -167,15 +172,13 @@ def build_deb(
 
     opt_dir = deb_root / "opt" / "dexmond-mie"
     usr_bin = deb_root / "usr" / "bin"
-    autostart_dir = deb_root / "etc" / "xdg" / "autostart"
     debian_dir = deb_root / "DEBIAN"
 
     shutil.copytree(stage_dir, opt_dir)
     usr_bin.mkdir(parents=True, exist_ok=True)
-    autostart_dir.mkdir(parents=True, exist_ok=True)
     debian_dir.mkdir(parents=True, exist_ok=True)
 
-    # Non-root XDG autostart helper inside /opt/dexmond-mie/
+    # Non-root opt-in XDG autostart helper inside /opt/dexmond-mie/ (MV-5)
     autostart_helper = opt_dir / "mie-autostart"
     autostart_helper.write_text(
         "#!/bin/sh\n"
@@ -183,6 +186,19 @@ def build_deb(
         'if [ "$(id -u)" -eq 0 ]; then\n'
         "    exit 0\n"
         "fi\n"
+        'case "${1:-}" in\n'
+        "    --enable)\n"
+        '        cfg="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"\n'
+        '        mkdir -p "$cfg"\n'
+        '        cp /opt/dexmond-mie/dexmond-mie-service.desktop "$cfg/dexmond-mie-service.desktop"\n'
+        "        exit 0\n"
+        "        ;;\n"
+        "    --disable)\n"
+        '        cfg="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"\n'
+        '        rm -f "$cfg/dexmond-mie-service.desktop"\n'
+        "        exit 0\n"
+        "        ;;\n"
+        "esac\n"
         "exec /opt/dexmond-mie/mie-service\n",
         encoding="utf-8",
     )
@@ -203,8 +219,8 @@ def build_deb(
             encoding="utf-8",
         )
 
-    # /etc/xdg/autostart/dexmond-mie-service.desktop
-    desktop_file = autostart_dir / "dexmond-mie-service.desktop"
+    # Opt-in autostart desktop entry template (never installed system-wide in /etc/xdg/autostart)
+    desktop_file = opt_dir / "dexmond-mie-service.desktop"
     desktop_file.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -227,7 +243,7 @@ def build_deb(
     ]
     if with_ui and (opt_dir / "mie-ui").is_file():
         elf_binaries.append(opt_dir / "mie-ui")
-    depends = compute_shlibs_depends(elf_binaries, work_dir)
+    depends = compute_shlibs_depends(elf_binaries, work_dir, opt_dir / "lib")
 
     total_bytes = sum(
         p.stat().st_size
@@ -254,9 +270,6 @@ def build_deb(
         f"Description: {description}\n"
     )
     (debian_dir / "control").write_text(control_text, encoding="utf-8")
-    (debian_dir / "conffiles").write_text(
-        "/etc/xdg/autostart/dexmond-mie-service.desktop\n", encoding="utf-8"
-    )
 
     md5_lines: list[str] = []
     for p in sorted(deb_root.rglob("*")):
@@ -269,9 +282,8 @@ def build_deb(
     (debian_dir / "md5sums").write_text("\n".join(md5_lines) + "\n", encoding="utf-8")
 
     # On configure (install and upgrade): no ACL may remain on the product tree, whatever default ACL
-    # its parent folder carries. set -e: if setfacl fails, the install fails (reviewer r-01, B-5162).
-    # Never outside the product tree (COMMANDER_SEAT, B-5164; r-01): the folder itself must be a real
-    # directory owned by root:root, not a symlink, and -P (physical walk) follows no symlink at all.
+    # its parent folder carries. set -e: if setfacl fails, the install fails.
+    # The folder itself must be a real directory owned by root:root, not a symlink, and -P follows no symlink.
     (debian_dir / "postinst").write_text(
         "#!/bin/sh\n"
         "set -e\n"
@@ -291,7 +303,6 @@ def build_deb(
         "#!/bin/sh\n"
         "set -e\n"
         'if [ "$1" = "purge" ]; then\n'
-        "    rm -f /etc/xdg/autostart/dexmond-mie-service.desktop\n"
         "    rm -rf /opt/dexmond-mie\n"
         "fi\n"
         "exit 0\n",
@@ -347,7 +358,14 @@ def main() -> int:
         stage_dir, out_dir, work_dir, wording, version, short_sha, signed, with_ui
     )
 
-    packages = [deb_path, tar_path]
+    # Record SHA-256 of every staged file and shared library (including Qt6 when WITH_UI=ON) (MV-4)
+    staged_sha_lines = [
+        f"{entry['sha256']}  {entry['path']}" for entry in manifest.get("files", [])
+    ]
+    staged_sha_path = out_dir / "STAGED_SHA256SUMS"
+    staged_sha_path.write_text("\n".join(staged_sha_lines) + "\n", encoding="ascii")
+
+    packages = [deb_path, tar_path, staged_sha_path]
     sha_lines: list[str] = []
     for pkg in packages:
         digest = sha256_file(pkg)

@@ -234,6 +234,19 @@ def main() -> int:
     sha_file = Path(f"{installer_path}.sha256")
     sha_file.write_text(f"{digest}  {installer_path.name}\n", encoding="ascii")
 
+    # Record SHA-256 of every staged file and shared library (including Qt6 DLLs when WITH_UI=ON) (MV-4)
+    staged_sha_lines = [
+        f"{entry['sha256']}  {entry['path']}" for entry in manifest.get("files", [])
+    ]
+    staged_sha_path = out_dir / "STAGED_SHA256SUMS"
+    staged_sha_path.write_text("\n".join(staged_sha_lines) + "\n", encoding="ascii")
+    staged_sha_digest = sha256_file(staged_sha_path)
+    sha256sums_path = out_dir / "SHA256SUMS"
+    sha256sums_path.write_text(
+        f"{digest}  {installer_path.name}\n{staged_sha_digest}  {staged_sha_path.name}\n",
+        encoding="ascii",
+    )
+
     summary_line = f"BUILT {installer_path.name} ({installer_path.stat().st_size} bytes) sha256={digest}"
     print(summary_line, flush=True)
     log_lines.append(summary_line)

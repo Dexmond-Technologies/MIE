@@ -238,9 +238,13 @@ def run_normal_user_smoke(
     if mie_bin == Path("/usr/bin/mie") and Path("/opt/dexmond-mie/mie-worker").is_file():
         worker_bin = Path("/opt/dexmond-mie/mie-worker")
         default_elfs = [Path("/opt/dexmond-mie/mie"), svc_bin, worker_bin]
+        ui_bin = Path("/opt/dexmond-mie/mie-ui")
     else:
         worker_bin = mie_bin.parent / "mie-worker"
         default_elfs = [mie_bin, svc_bin, worker_bin]
+        ui_bin = mie_bin.parent / "mie-ui"
+    if ui_bin.is_file():
+        default_elfs.append(ui_bin)
 
     if elf_bins is None:
         elf_bins = default_elfs
@@ -413,6 +417,7 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         "/opt/dexmond-mie/mie-service": 0o755,
         "/opt/dexmond-mie/mie-worker": 0o755,
         "/opt/dexmond-mie/mie-autostart": 0o755,
+        "/opt/dexmond-mie/dexmond-mie-service.desktop": 0o644,
         "/opt/dexmond-mie/README.txt": 0o644,
         "/opt/dexmond-mie/data/scoring.json": 0o644,
         "/opt/dexmond-mie/data/reputation.json": 0o644,
@@ -420,7 +425,6 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         "/opt/dexmond-mie/data/trust/authenticode_roots.pem": 0o644,
         "/opt/dexmond-mie/licenses/THIRD-PARTY-NOTICES.txt": 0o644,
         "/usr/bin/mie": 0o755,
-        "/etc/xdg/autostart/dexmond-mie-service.desktop": 0o644,
     }
     for lib_name, lib_meta in pins["libraries"].items():
         if lib_meta.get("shipped", True):
@@ -432,8 +436,26 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
     after_install = snapshot_system_tree()
     usr_bin_after = set(os.listdir("/usr/bin"))
 
+    with_ui = os.path.isfile("/opt/dexmond-mie/mie-ui")
+    if with_ui:
+        expected_files_modes.update(
+            {
+                "/opt/dexmond-mie/mie-ui": 0o755,
+                "/usr/bin/mie-ui": 0o755,
+                "/opt/dexmond-mie/qt.conf": 0o644,
+                "/opt/dexmond-mie/plugins/platforms/libqxcb.so": 0o755,
+                "/opt/dexmond-mie/licenses/LGPL-3.0.txt": 0o644,
+                "/opt/dexmond-mie/licenses/GPL-3.0.txt": 0o644,
+                "/opt/dexmond-mie/licenses/QT-LGPL-NOTICE.txt": 0o644,
+                "/opt/dexmond-mie/licenses/QT-SOURCE-OFFER.txt": 0o644,
+                "/opt/dexmond-mie/licenses/qtbase-LICENSE.txt": 0o644,
+            }
+        )
+
     # ---- L-3 -------------------------------------------------------------------------
     l3_errors: list[str] = []
+    if os.path.lexists("/etc/xdg/autostart/dexmond-mie-service.desktop"):
+        l3_errors.append("unexpected global /etc/xdg/autostart/dexmond-mie-service.desktop (autostart must be opt-in)")
     for fpath, exp_mode in expected_files_modes.items():
         if not os.path.lexists(fpath):
             l3_errors.append(f"missing {fpath}")
@@ -466,10 +488,9 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         "/opt",
         "/opt/dexmond-mie",
         "/usr/bin/mie",
-        "/etc/xdg",
-        "/etc/xdg/autostart",
-        "/etc/xdg/autostart/dexmond-mie-service.desktop",
     }
+    if with_ui:
+        allowed_outside_dpkg.add("/usr/bin/mie-ui")
     stray = [
         p
         for p in sorted(added)
@@ -926,11 +947,39 @@ def main() -> int:
     )
 
     # ---- WITH_UI=ON status -----------------------------------------------------------
-    record(
-        "WITH_UI=ON",
-        "NOT RUN",
-        "mie-ui (Qt 6 window) is being developed on branch cpp/stage1-qt and is not present on cpp/stage1-pkg",
-    )
+    if stage_manifest.get("with_ui"):
+        ui_errors: list[str] = []
+        for rel in (
+            "mie-ui",
+            "qt.conf",
+            "plugins/platforms/libqxcb.so",
+            "licenses/LGPL-3.0.txt",
+            "licenses/GPL-3.0.txt",
+            "licenses/QT-LGPL-NOTICE.txt",
+            "licenses/QT-SOURCE-OFFER.txt",
+            "licenses/qtbase-LICENSE.txt",
+        ):
+            if not (stage_dir / rel).is_file():
+                ui_errors.append(f"missing {rel} in stage_dir")
+        staged_qt_libs = sorted((stage_dir / "lib").glob("libQt6*.so*")) if (stage_dir / "lib").is_dir() else []
+        if len(staged_qt_libs) < 3:
+            ui_errors.append(f"expected dynamic libQt6 shared libs in stage_dir/lib, found {[p.name for p in staged_qt_libs]}")
+        staged_sha_file = sha256sums_path.parent / "STAGED_SHA256SUMS"
+        if not staged_sha_file.is_file() or "libQt6Core" not in staged_sha_file.read_text(encoding="ascii"):
+            ui_errors.append("STAGED_SHA256SUMS missing or lacks Qt6 shared library checksums")
+        record(
+            "WITH_UI=ON",
+            "PASS" if not ui_errors else "FAIL",
+            f"mie-ui + {len(staged_qt_libs)} Qt6 shared libs + LGPL notices + STAGED_SHA256SUMS verified"
+            if not ui_errors
+            else "; ".join(ui_errors),
+        )
+    else:
+        record(
+            "WITH_UI=ON",
+            "NOT RUN",
+            "built with WITH_UI=OFF",
+        )
 
     failed = [cid for cid, st, _ in results if st == "FAIL"]
     passed = [cid for cid, st, _ in results if st == "PASS"]

@@ -797,6 +797,8 @@ def main() -> int:
         start_menu_dir / "Dexmond MIE README.lnk",
         start_menu_dir / "Uninstall Dexmond MIE.lnk",
     ]
+    if stage_manifest.get("with_ui"):
+        expected_shortcuts.insert(0, start_menu_dir / "Dexmond MIE.lnk")
     missing_shortcuts = [str(s.name) for s in expected_shortcuts if not s.is_file()]
 
     added_files = after_install["files"] - baseline["files"]  # type: ignore[operator]
@@ -1065,11 +1067,39 @@ def main() -> int:
     )
 
     # ---- WITH_UI=ON status -----------------------------------------------------------
-    record(
-        "WITH_UI=ON",
-        "NOT RUN",
-        "mie-ui (Qt 6 window) is being developed on branch cpp/stage1-qt and is not present on cpp/stage1-pkg",
-    )
+    if stage_manifest.get("with_ui"):
+        ui_errors: list[str] = []
+        for rel in (
+            "mie-ui.exe",
+            "Qt6Core.dll",
+            "Qt6Gui.dll",
+            "Qt6Widgets.dll",
+            "qt.conf",
+            "plugins/platforms/qwindows.dll",
+            "licenses/LGPL-3.0.txt",
+            "licenses/GPL-3.0.txt",
+            "licenses/QT-LGPL-NOTICE.txt",
+            "licenses/QT-SOURCE-OFFER.txt",
+            "licenses/qtbase-LICENSE.txt",
+        ):
+            if not (stage_dir / rel).is_file():
+                ui_errors.append(f"missing {rel} in stage_dir")
+        staged_sha_file = installer_path.parent / "STAGED_SHA256SUMS"
+        if not staged_sha_file.is_file() or "Qt6Core.dll" not in staged_sha_file.read_text(encoding="ascii"):
+            ui_errors.append("STAGED_SHA256SUMS missing or lacks Qt6 DLL checksums")
+        record(
+            "WITH_UI=ON",
+            "PASS" if not ui_errors else "FAIL",
+            "mie-ui.exe + dynamic Qt6Core/Gui/Widgets + qwindows.dll + LGPL notices + STAGED_SHA256SUMS verified"
+            if not ui_errors
+            else "; ".join(ui_errors),
+        )
+    else:
+        record(
+            "WITH_UI=ON",
+            "NOT RUN",
+            "built with WITH_UI=OFF",
+        )
 
     failed = [cid for cid, st, _ in results if st == "FAIL"]
     passed = [cid for cid, st, _ in results if st == "PASS"]

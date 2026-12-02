@@ -13,6 +13,15 @@ on:
       - "engine/**"
       - ".github/workflows/engine-pkg.yml"
   workflow_dispatch:
+    inputs:
+      with_ui:
+        description: "Include Qt 6 desktop window (mie-ui)"
+        type: boolean
+        default: true
+      no_cache:
+        description: "Release build with zero restored caches (MV-4)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,6 +34,9 @@ env:
   # Same pinned vcpkg commit as .github/workflows/engine.yml (tag 2026.10.16)
   VCPKG_COMMIT: 9eec002df1cd109f8f104cd966a763daf9751489
   VCPKG_DISABLE_METRICS: "1"
+  QT_VERSION: "6.8.3"
+  AQT_VERSION: "3.3.0"
+  WITH_UI: ${{ (github.event_name == 'workflow_dispatch' && inputs.with_ui == false) && 'OFF' || 'ON' }}
   # Signing placeholders (empty for unsigned test builds; set by owner later)
   MIE_WIN_CODESIGN_CERT: ""
   MIE_WIN_CODESIGN_TIMESTAMP_URL: ""
@@ -33,7 +45,7 @@ env:
 jobs:
   windows-pkg:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
@@ -66,15 +78,41 @@ jobs:
             Start-Sleep -Seconds 60
           }
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ inputs.no_cache != true }}
         with:
           path: .vcpkg-cache
           key: vcpkg-${{ runner.os }}-build-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-ports/**') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-build-${{ env.VCPKG_COMMIT }}-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ inputs.no_cache != true }}
         with:
           path: .tool-cache
           key: innosetup-${{ env.INNO_VERSION }}-${{ env.INNO_SHA256 }}
+      - name: Cache pinned Qt 6.8.3 dynamic SDK (Windows)
+        id: qt-cache
+        if: ${{ env.WITH_UI == 'ON' && inputs.no_cache != true }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .qt
+          key: qt-${{ runner.os }}-${{ env.QT_VERSION }}-aqt-${{ env.AQT_VERSION }}
+      - name: Install pinned Qt 6.8.3 from official Qt repository (Windows)
+        if: ${{ env.WITH_UI == 'ON' && steps.qt-cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install "aqtinstall==$env:AQT_VERSION"
+          python -m aqt install-qt windows desktop "$env:QT_VERSION" win64_msvc2022_64 --external 7z -O "$env:GITHUB_WORKSPACE/.qt"
+      - name: Configure Qt environment (Windows)
+        if: ${{ env.WITH_UI == 'ON' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $qtDir = "$env:GITHUB_WORKSPACE/.qt/$env:QT_VERSION/msvc2022_64"
+          if (-not (Test-Path "$qtDir/lib/cmake/Qt6/Qt6Config.cmake")) {
+            throw "Qt6Config.cmake not found under $qtDir"
+          }
+          "QT_DIR=$qtDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Download and verify Inno Setup 6.4.3 (SHA-256 checked before use)
         id: inno
         shell: pwsh
@@ -137,10 +175,12 @@ jobs:
           path: |
             build-pkg/out/${{ steps.pkg.outputs.installer_name }}
             build-pkg/out/${{ steps.pkg.outputs.installer_name }}.sha256
+            build-pkg/out/SHA256SUMS
+            build-pkg/out/STAGED_SHA256SUMS
 
   ubuntu-pkg:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,17 +198,47 @@ jobs:
           test "$(git -C .vcpkg rev-parse HEAD)" = "$VCPKG_COMMIT"
           mkdir -p .vcpkg-cache
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ inputs.no_cache != true }}
         with:
           path: .vcpkg-cache
           key: vcpkg-ubuntu2404-pkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-ports/**') }}
           restore-keys: |
             vcpkg-ubuntu2404-pkg-${{ env.VCPKG_COMMIT }}-
+      - name: Cache pinned Qt 6.8.3 dynamic SDK (Linux)
+        id: qt-cache
+        if: ${{ env.WITH_UI == 'ON' && inputs.no_cache != true }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .qt
+          key: qt-Linux-${{ env.QT_VERSION }}-aqt-${{ env.AQT_VERSION }}
+      - name: Install pinned Qt 6.8.3 from official Qt repository (Linux)
+        if: ${{ env.WITH_UI == 'ON' && steps.qt-cache.outputs.cache-hit != 'true' }}
+        run: |
+          set -eu
+          python -m pip install "aqtinstall==${AQT_VERSION}"
+          if ! python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu -O "$GITHUB_WORKSPACE/.qt"; then
+            rm -rf "$GITHUB_WORKSPACE/.qt"
+            printf '#!/bin/sh\n7z "$@"\nrc=$?\nif [ "$rc" -eq 2 ]; then exit 0; fi\nexit "$rc"\n' > /tmp/aqt-7z
+            chmod +x /tmp/aqt-7z
+            python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu --external /tmp/aqt-7z -O "$GITHUB_WORKSPACE/.qt"
+          fi
+          for so6 in "$GITHUB_WORKSPACE/.qt/${QT_VERSION}/gcc_64/lib"/libQt6*.so.6; do
+            so="${so6%.6}"
+            if [ ! -e "$so" ]; then
+              ln -s "$(basename "$so6")" "$so"
+            fi
+          done
       - name: Build, stage, and package in Ubuntu 24.04 LTS baseline container (compatible with Ubuntu LTS and Debian 13)
         id: pkg
         run: |
           set -eu
           HOST_UID="$(id -u)"
           HOST_GID="$(id -g)"
+          QT_DIR_IN_CONTAINER=""
+          if [ "$WITH_UI" = "ON" ]; then
+            QT_DIR_IN_CONTAINER="$GITHUB_WORKSPACE/.qt/$QT_VERSION/gcc_64"
+            test -f "$QT_DIR_IN_CONTAINER/lib/cmake/Qt6/Qt6Config.cmake"
+          fi
           docker run --rm \
             -e VCPKG_COMMIT="$VCPKG_COMMIT" \
             -e VCPKG_ROOT="$GITHUB_WORKSPACE/.vcpkg" \
@@ -176,6 +246,8 @@ jobs:
             -e VCPKG_DISABLE_METRICS=1 \
             -e GITHUB_SHA="$GITHUB_SHA" \
             -e MIE_LINUX_GPG_KEY_ID="$MIE_LINUX_GPG_KEY_ID" \
+            -e WITH_UI="$WITH_UI" \
+            -e QT_DIR="$QT_DIR_IN_CONTAINER" \
             -e HOST_UID="$HOST_UID" \
             -e HOST_GID="$HOST_GID" \
             -e WORKSPACE="$GITHUB_WORKSPACE" \
@@ -187,9 +259,12 @@ jobs:
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends \
                 build-essential g++-14 cmake ninja-build pkg-config curl zip unzip tar git \
-                ca-certificates python3 dpkg-dev binutils perl
-              # GCC 14, the compiler of the nightly and of the build-gcc14 job in engine.yml, with -Werror
-              # kept: no warning is silenced (reviewer r-01, MV-1)
+                ca-certificates python3 dpkg-dev binutils perl \
+                libgl1-mesa-dev libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+                libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+                libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+                libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+              # GCC 14 with -Werror kept: no warning is silenced
               # This script is in single quotes: no single quote may appear in it, not even in a
               # comment, or what follows it runs on the runner instead of in the container.
               # Guard 1 (next line): stops the job if WORKSPACE is unset; docker run -e sets it only
@@ -218,10 +293,14 @@ jobs:
               for k in ("version", "short_sha", "deb_name", "tar_name"):
                   out.write(f"{k}={m[k]}\n")
           PY
-      - name: Install lintian on Ubuntu runner
+      - name: Install lintian and Qt X11/OpenGL runtime libraries on Ubuntu runner
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends lintian
+          sudo apt-get install -y -qq --no-install-recommends lintian \
+            libgl1 libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
       # The own-files evidence (diagnostic only) names the YARA strings that match and maps them onto the import
       # table: the reference's YARA and PE libraries,
       # pinned as in engine.yml. Test only; nothing of it is packaged.
@@ -239,7 +318,11 @@ jobs:
             bash -euxc "
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
-              apt-get install -y -qq --no-install-recommends python3 passwd acl
+              apt-get install -y -qq --no-install-recommends python3 passwd acl \
+                libgl1 libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+                libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+                libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+                libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
               mkdir -p /tmp/mie-test/engine
               cp -r /mie-src/engine/packaging /tmp/mie-test/engine/packaging
               cp -r /mie-src/engine/third_party /tmp/mie-test/engine/third_party
@@ -265,3 +348,4 @@ jobs:
             build-pkg/out/${{ steps.pkg.outputs.deb_name }}
             build-pkg/out/${{ steps.pkg.outputs.tar_name }}
             build-pkg/out/SHA256SUMS
+            build-pkg/out/STAGED_SHA256SUMS
