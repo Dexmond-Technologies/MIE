@@ -43,6 +43,7 @@ from common_checks import (
     is_allowed_program,
     is_program,
 )
+from own_files_evidence import explain as own_files_evidence
 
 results: list[tuple[str, str, str]] = []
 
@@ -284,9 +285,11 @@ def run_normal_user_smoke(
         own_root = Path("/opt/dexmond-mie") if mie_bin == Path("/usr/bin/mie") else mie_bin.parent
         own = subprocess.run([str(mie_bin), "--json", "scan", str(own_root)], capture_output=True, text=True,
                              timeout=1800)
-        own_ok, own_detail = own_files_line([json.loads(x) for x in own.stdout.splitlines() if x.strip()])
+        own_lines = [json.loads(x) for x in own.stdout.splitlines() if x.strip()]
+        own_ok, own_detail = own_files_line(own_lines)
         print(f"own files ({own_root}): {own_detail}", flush=True)
         if not own_ok:
+            print(own_files_evidence(own_lines, own_root), flush=True)
             return False, f"MIE's own files: {own_detail}"
 
         def socket_diag() -> str:

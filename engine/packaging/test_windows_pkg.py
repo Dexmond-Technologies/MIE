@@ -38,6 +38,7 @@ from common_checks import (
     find_created_keys_or_signatures,
     pinned_trust_data_self_test,
 )
+from own_files_evidence import explain as own_files_evidence
 
 APP_UNINSTALL_KEY = (
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -522,9 +523,11 @@ def start_and_verify_installed_programs(install_dir: Path) -> tuple[bool, str, s
     # MIE's own installed files, data included: never MALICIOUS, never MEDIUM or above (§21.1).
     own = subprocess.run([str(mie_exe), "--json", "scan", str(install_dir)], capture_output=True, text=True,
                          env=env, timeout=1800)
-    own_ok, own_detail = own_files_line([json.loads(x) for x in own.stdout.splitlines() if x.strip()])
+    own_lines = [json.loads(x) for x in own.stdout.splitlines() if x.strip()]
+    own_ok, own_detail = own_files_line(own_lines)
     print(f"own files ({install_dir}): {own_detail}", flush=True)
     if not own_ok:
+        print(own_files_evidence(own_lines, install_dir), flush=True)
         svc.kill()
         svc.wait(timeout=10)
         return False, f"MIE's own files: {own_detail}", None
