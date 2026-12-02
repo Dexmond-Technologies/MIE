@@ -11,7 +11,19 @@ extern const char* const kSettingsOrg;
 extern const char* const kSettingsApp;
 extern const char* const kCliUsage;
 
-// Navigation tabs
+// Section headings & single-window chrome
+extern const char* const kHeaderBrand;
+extern const char* const kHeaderVersionDefault;
+extern const char* const kHeaderEngineOffline;
+extern const char* const kHeroTitle;
+extern const char* const kHeroSubtitle;
+extern const char* const kDropPrimary;
+extern const char* const kDropSecondary;
+extern const char* const kScanPathPlaceholder;
+extern const char* const kScanProgressStage;
+extern const char* const kScanLocationPrefix;
+extern const char* const kScanSizePrefix;
+extern const char* const kScanTimestampPrefix;
 extern const char* const kTabState;
 extern const char* const kTabScan;
 extern const char* const kTabQuarantine;
@@ -115,6 +127,6 @@ struct NamedText {
 };
 
 // Every user-facing text constant for automated word auditing (T-8).
-std::array<NamedText, 86> all_texts();
+std::array<NamedText, 98> all_texts();
 
 }  // namespace mie::ui::strings

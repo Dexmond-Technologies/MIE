@@ -1,4 +1,4 @@
-// Main window and system tray front end of Dexmond MIE (mie-ui).
+// Main window and system tray front end of Dexmond MIE (mie-ui — White Arctic single-window edition).
 #pragma once
 
 #include <functional>
@@ -7,17 +7,19 @@
 
 #include <QAction>
 #include <QCloseEvent>
+#include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSystemTrayIcon>
-#include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
 #include <QWidget>
 
+#include "arctic_widgets.hpp"
 #include "service_client.hpp"
 
 namespace mie::ui {
@@ -44,10 +46,18 @@ public:
     ServiceClient& serviceClient() { return client_; }
     bool hasTrayIcon() const { return tray_icon_ != nullptr; }
 
-    // Accessors used by Qt Test acceptance suite (T-1 .. T-14).
-    QTabWidget* tabWidget() const { return tabs_; }
+    // Single-window inline sections and drop zone
+    DropZoneWidget* dropZone() const { return drop_zone_; }
+    QWidget* scanProgressBox() const { return scan_progress_box_; }
+    CollapsibleSection* quarantineSection() const { return quarantine_section_; }
+    CollapsibleSection* trustedSection() const { return trusted_section_; }
+    CollapsibleSection* aboutSection() const { return about_section_; }
 
-    // State page inspection
+    void setQuarantineExpanded(bool expanded);
+    void setTrustedExpanded(bool expanded);
+    void setAboutExpanded(bool expanded);
+
+    // State & status bar inspection
     QPushButton* stateRefreshButton() const { return state_refresh_button_; }
     QLabel* stateNoticeLabel() const { return state_notice_label_; }
     QWidget* stateDetailsBox() const { return state_details_box_; }
@@ -57,12 +67,16 @@ public:
     QLabel* rulesStateLabel() const { return rules_state_label_; }
     QString visibleStateSummaryText() const;
 
-    // Scan page inspection and controls
+    // Scan workspace inspection and controls
     QLineEdit* scanPathEdit() const { return scan_path_edit_; }
+    QPushButton* scanChooseButton() const { return scan_choose_button_; }
     QPushButton* scanSubmitButton() const { return scan_submit_button_; }
     QLabel* scanNoticeLabel() const { return scan_notice_label_; }
     QWidget* scanResultBox() const { return scan_result_box_; }
     QLabel* scanSubjectLabel() const { return scan_subject_label_; }
+    QLabel* scanLocationLabel() const { return scan_location_label_; }
+    QLabel* scanSizeLabel() const { return scan_size_label_; }
+    QLabel* scanTimestampLabel() const { return scan_timestamp_label_; }
     QLabel* scanSha256Label() const { return scan_sha256_label_; }
     QLabel* scanStateLabel() const { return scan_state_label_; }
     QLabel* scanStateNoteLabel() const { return scan_state_note_label_; }
@@ -76,7 +90,7 @@ public:
     QPushButton* scanQuarantineButton() const { return scan_quarantine_button_; }
     QString visibleScanPageText() const;
 
-    // Quarantine and Trusted pages inspection
+    // Quarantine and Trusted inline sections inspection
     QLabel* quarantineNoticeLabel() const { return quarantine_notice_label_; }
     QWidget* quarantineControlsBox() const { return quarantine_controls_box_; }
     QTableWidget* quarantineTable() const { return quarantine_table_; }
@@ -89,7 +103,7 @@ public:
     QWidget* trustedControlsBox() const { return trusted_controls_box_; }
     QString visibleTrustedPageText() const;
 
-    // About and limits page inspection
+    // About and limits inline section inspection
     QPushButton* openLicencesButton() const { return open_licences_button_; }
     QLabel* licenceStatusLabel() const { return licence_status_label_; }
     QString visibleAboutPageText() const;
@@ -131,18 +145,25 @@ private slots:
     void onRestoreSelectedQuarantine();
     void onDeleteSelectedQuarantine();
     void onChooseScanFile();
+    void onFilePathDropped(const QString& path);
     void onOpenLicenceTexts();
-    void onTabChanged(int index);
 
 private:
     void buildUi();
-    QWidget* buildStatePage();
-    QWidget* buildScanPage();
-    QWidget* buildQuarantinePage();
-    QWidget* buildTrustedPage();
-    QWidget* buildAboutPage();
+    QWidget* buildHeader();
+    QWidget* buildScanWorkspace();
+    QWidget* buildQuarantineBody();
+    QWidget* buildTrustedBody();
+    QWidget* buildAboutBody();
+    QWidget* buildStatusBar();
     void setupTray();
     void updateTrayText(const QString& text);
+    void updateHeaderPills(const QString& version_text,
+                           const QString& engine_text,
+                           const QString& engine_tone,
+                           const QString& rules_text,
+                           const QString& rules_tone);
+    void setScanInProgress(bool active, const QString& path = {});
     void clearStateDetails();
     void clearScanResult();
     void loadWindowGeometry();
@@ -155,10 +176,13 @@ private:
     QTimer refresh_timer_;
     bool explicit_quit_ = false;
 
-    QTabWidget* tabs_ = nullptr;
-
-    // State page widgets
+    // Top header widgets
+    QLabel* header_version_pill_ = nullptr;
+    QLabel* header_engine_pill_ = nullptr;
+    QLabel* header_rules_pill_ = nullptr;
     QPushButton* state_refresh_button_ = nullptr;
+
+    // Service alert banner & bottom engine status bar
     QLabel* state_notice_label_ = nullptr;
     QWidget* state_details_box_ = nullptr;
     QLabel* service_version_label_ = nullptr;
@@ -166,15 +190,24 @@ private:
     QLabel* folder_watching_label_ = nullptr;
     QLabel* rules_state_label_ = nullptr;
 
-    // Scan page widgets
+    // Main scanning workspace widgets
+    DropZoneWidget* drop_zone_ = nullptr;
     QWidget* scan_controls_box_ = nullptr;
-    QLabel* scan_prompt_label_ = nullptr;
     QLineEdit* scan_path_edit_ = nullptr;
     QPushButton* scan_choose_button_ = nullptr;
     QPushButton* scan_submit_button_ = nullptr;
+    QFrame* scan_progress_box_ = nullptr;
+    QLabel* scan_progress_file_label_ = nullptr;
+    QLabel* scan_progress_stage_label_ = nullptr;
+    QProgressBar* scan_progress_bar_ = nullptr;
     QLabel* scan_notice_label_ = nullptr;
-    QWidget* scan_result_box_ = nullptr;
+
+    // Scan results panel widgets
+    QFrame* scan_result_box_ = nullptr;
     QLabel* scan_subject_label_ = nullptr;
+    QLabel* scan_location_label_ = nullptr;
+    QLabel* scan_size_label_ = nullptr;
+    QLabel* scan_timestamp_label_ = nullptr;
     QLabel* scan_sha256_label_ = nullptr;
     QLabel* scan_state_label_ = nullptr;
     QLabel* scan_state_note_label_ = nullptr;
@@ -193,8 +226,8 @@ private:
     QString last_scanned_verdict_;
     int last_scanned_score_ = 0;
 
-    // Quarantine page widgets
-    QWidget* quarantine_page_ = nullptr;
+    // Expandable Quarantine section
+    CollapsibleSection* quarantine_section_ = nullptr;
     QWidget* quarantine_controls_box_ = nullptr;
     QPushButton* quarantine_refresh_button_ = nullptr;
     QPushButton* quarantine_restore_button_ = nullptr;
@@ -202,14 +235,14 @@ private:
     QTableWidget* quarantine_table_ = nullptr;
     QLabel* quarantine_notice_label_ = nullptr;
 
-    // Trusted page widgets
-    QWidget* trusted_page_ = nullptr;
+    // Expandable Trusted files section
+    CollapsibleSection* trusted_section_ = nullptr;
     QWidget* trusted_controls_box_ = nullptr;
     QPushButton* trusted_refresh_button_ = nullptr;
     QLabel* trusted_notice_label_ = nullptr;
 
-    // About page widgets
-    QWidget* about_page_ = nullptr;
+    // Expandable About & limits section
+    CollapsibleSection* about_section_ = nullptr;
     QLabel* about_heading_label_ = nullptr;
     QLabel* about_accounts_label_ = nullptr;
     QLabel* about_malware_label_ = nullptr;

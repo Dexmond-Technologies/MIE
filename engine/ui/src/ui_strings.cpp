@@ -11,6 +11,18 @@ const char* const kSettingsOrg = "Dexmond Technologies";
 const char* const kSettingsApp = "Dexmond MIE";
 const char* const kCliUsage = "usage: mie-ui [--endpoint NAME]";
 
+const char* const kHeaderBrand = "DEXMOND MIE";
+const char* const kHeaderVersionDefault = "v0.0.1";
+const char* const kHeaderEngineOffline = "Engine: offline";
+const char* const kHeroTitle = "MALWARE INSPECTION ENGINE";
+const char* const kHeroSubtitle = "Inspect files. Detect indicators. Review before you run.";
+const char* const kDropPrimary = "Drop files here to inspect";
+const char* const kDropSecondary = "Or select files from your computer";
+const char* const kScanPathPlaceholder = "Select or drop a file path to inspect...";
+const char* const kScanProgressStage = "Inspecting file in isolated worker...";
+const char* const kScanLocationPrefix = "Location: ";
+const char* const kScanSizePrefix = "Size: ";
+const char* const kScanTimestampPrefix = "Scanned at: ";
 const char* const kTabState = "State";
 const char* const kTabScan = "Scan a file...";
 const char* const kTabQuarantine = "Quarantine";
@@ -46,9 +58,9 @@ const char* const kTrayMenuRefresh = "Refresh";
 const char* const kTrayMenuQuit = "Quit window program";
 
 const char* const kScanPathPrompt = "File path to send to the service:";
-const char* const kScanChooseButton = "Choose file...";
+const char* const kScanChooseButton = "SELECT FILE";
 const char* const kScanDialogTitle = "Select a file path";
-const char* const kScanSubmitButton = "Scan file";
+const char* const kScanSubmitButton = "SCAN";
 const char* const kScanWaiting = "Waiting for MIE's background service...";
 const char* const kScanEmptyPath = "Enter or choose a file path.";
 const char* const kScanSubjectPrefix = "Subject: ";
@@ -107,12 +119,24 @@ const char* const kAboutOpenLicencesButton = "Open licence texts";
 const char* const kLicenceNotInstalled = "licence texts not installed";
 const char* const kLicenceOpened = "Opened licence texts folder.";
 
-std::array<NamedText, 86> all_texts() {
+std::array<NamedText, 98> all_texts() {
     return {{
         {"kProductName", kProductName},
         {"kSettingsOrg", kSettingsOrg},
         {"kSettingsApp", kSettingsApp},
         {"kCliUsage", kCliUsage},
+        {"kHeaderBrand", kHeaderBrand},
+        {"kHeaderVersionDefault", kHeaderVersionDefault},
+        {"kHeaderEngineOffline", kHeaderEngineOffline},
+        {"kHeroTitle", kHeroTitle},
+        {"kHeroSubtitle", kHeroSubtitle},
+        {"kDropPrimary", kDropPrimary},
+        {"kDropSecondary", kDropSecondary},
+        {"kScanPathPlaceholder", kScanPathPlaceholder},
+        {"kScanProgressStage", kScanProgressStage},
+        {"kScanLocationPrefix", kScanLocationPrefix},
+        {"kScanSizePrefix", kScanSizePrefix},
+        {"kScanTimestampPrefix", kScanTimestampPrefix},
         {"kTabState", kTabState},
         {"kTabScan", kTabScan},
         {"kTabQuarantine", kTabQuarantine},

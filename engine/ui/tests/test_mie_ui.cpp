@@ -11,17 +11,21 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QSystemTrayIcon>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QUrl>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -218,6 +222,7 @@ void MieUiAcceptanceTests::test_T01_no_service() {
     TestEndpoint ep("t01_none");
     MainWindow w(base_window_options(ep.endpoint.name));
     w.show();
+    QVERIFY2(w.findChildren<QTabWidget*>().isEmpty(), "Single-window White Arctic UI must contain zero QTabWidget tabs");
 
     QSignalSpy spy(&w, &MainWindow::statusApplied);
     w.refreshStatus();
@@ -310,7 +315,6 @@ void MieUiAcceptanceTests::test_T02_real_service() {
         QVERIFY(f.open(QIODevice::WriteOnly));
         QCOMPARE(f.write(plain_bytes), plain_bytes.size());
     }
-    w.tabWidget()->setCurrentIndex(1);
     QSignalSpy scan_spy(&w, &MainWindow::scanApplied);
     w.scanPathEdit()->setText(QDir::toNativeSeparators(plain));
     QTest::mouseClick(w.scanSubmitButton(), Qt::LeftButton);
@@ -325,10 +329,10 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     QVERIFY2(!page.contains(QStringLiteral("Not available in this build.")), qPrintable(page));
     QVERIFY(!w.scanQuarantineButton()->isHidden());
 
-    // 3. Quarantine page (UI-Q1): reads real quarantine.list (initially empty), then exercises
+    // 3. Quarantine inline section (UI-Q1): reads real quarantine.list (initially empty), then exercises
     //    confirmation-gated add, restore (byte-identical) and permanent delete against real mie-service.
     QSignalSpy quar_spy(&w, &MainWindow::quarantineApplied);
-    w.tabWidget()->setCurrentIndex(2);
+    w.setQuarantineExpanded(true);
     QVERIFY(quar_spy.wait(5000));
     QVERIFY(!w.quarantineControlsBox()->isHidden());
     QVERIFY2(w.visibleQuarantinePageText().contains(QStringLiteral("No files in quarantine.")),
@@ -336,7 +340,6 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     QCOMPARE(w.quarantineTable()->rowCount(), 0);
 
     // 3a. Declining confirmation must NOT quarantine the file.
-    w.tabWidget()->setCurrentIndex(1);
     confirm_answer = false;
     QSignalSpy action_spy(&w, &MainWindow::quarantineActionApplied);
     QTest::mouseClick(w.scanQuarantineButton(), Qt::LeftButton);
@@ -359,7 +362,7 @@ void MieUiAcceptanceTests::test_T02_real_service() {
 
     // 3c. Restoring the selected item returns byte-identical contents and empties the table.
     quar_spy.clear();
-    w.tabWidget()->setCurrentIndex(2);
+    w.setQuarantineExpanded(true);
     QVERIFY(quar_spy.wait(5000));
     QCOMPARE(w.quarantineTable()->rowCount(), 1);
     w.quarantineTable()->setCurrentCell(0, 0);
@@ -380,7 +383,6 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     QCOMPARE(w.quarantineTable()->rowCount(), 0);
 
     // 3d. Re-scan, quarantine again, and permanently delete from quarantine.
-    w.tabWidget()->setCurrentIndex(1);
     scan_spy.clear();
     w.scanPathEdit()->setText(QDir::toNativeSeparators(plain));
     QTest::mouseClick(w.scanSubmitButton(), Qt::LeftButton);
@@ -396,7 +398,7 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     QCOMPARE(w.quarantineTable()->rowCount(), 1);
 
     quar_spy.clear();
-    w.tabWidget()->setCurrentIndex(2);
+    w.setQuarantineExpanded(true);
     QVERIFY(quar_spy.wait(5000));
     w.quarantineTable()->setCurrentCell(0, 0);
     action_spy.clear();
@@ -410,9 +412,9 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     QCOMPARE(w.quarantineTable()->rowCount(), 0);
     QVERIFY(!QFileInfo::exists(plain));
 
-    // 4. Trusted files page shows "Not available in this build." and nothing else.
+    // 4. Trusted files inline section shows "Not available in this build." and nothing else.
     QSignalSpy trust_spy(&w, &MainWindow::trustedApplied);
-    w.tabWidget()->setCurrentIndex(3);
+    w.setTrustedExpanded(true);
     QVERIFY(trust_spy.wait(5000));
     QCOMPARE(w.visibleTrustedPageText(), QStringLiteral("Not available in this build."));
     QVERIFY(w.trustedControlsBox()->isHidden());
@@ -498,7 +500,6 @@ void MieUiAcceptanceTests::test_T04_scan_result_states() {
 
     MainWindow w(base_window_options(ep.endpoint.name));
     w.show();
-    w.tabWidget()->setCurrentIndex(1);
 
     // 1. scanned with verdict
     {
@@ -646,7 +647,19 @@ void MieUiAcceptanceTests::test_T05_scan_sends_path_only_no_handle() {
 
     MainWindow win(base_window_options(ep.endpoint.name));
     win.show();
-    win.tabWidget()->setCurrentIndex(1);
+
+    // Exercise path-only drag-and-drop onto DropZoneWidget (must open ZERO handles on the file).
+    {
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(target_qpath)});
+        QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win.dropZone(), &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win.dropZone(), &drop);
+        QVERIFY(drop.isAccepted());
+        QCOMPARE(win.scanPathEdit()->text(), QDir::toNativeSeparators(target_qpath));
+    }
 
     QSignalSpy spy(&win, &MainWindow::scanApplied);
     win.scanPathEdit()->setText(target_qpath);
@@ -711,7 +724,19 @@ void MieUiAcceptanceTests::test_T05_scan_sends_path_only_no_handle() {
 
     MainWindow win(base_window_options(ep.endpoint.name));
     win.show();
-    win.tabWidget()->setCurrentIndex(1);
+
+    // Exercise path-only drag-and-drop onto DropZoneWidget (must open ZERO handles on the file).
+    {
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(target_qpath)});
+        QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win.dropZone(), &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win.dropZone(), &drop);
+        QVERIFY(drop.isAccepted());
+        QCOMPARE(win.scanPathEdit()->text(), QDir::toNativeSeparators(target_qpath));
+    }
 
     QSignalSpy spy(&win, &MainWindow::scanApplied);
     win.scanPathEdit()->setText(target_qpath);
@@ -767,7 +792,6 @@ void MieUiAcceptanceTests::test_T06_hostile_text() {
 
     MainWindow w(base_window_options(ep.endpoint.name));
     w.show();
-    w.tabWidget()->setCurrentIndex(1);
 
     QSignalSpy spy(&w, &MainWindow::scanApplied);
     w.scanPathEdit()->setText(QStringLiteral("hostile_case.bin"));
@@ -810,7 +834,7 @@ void MieUiAcceptanceTests::test_T07_about_and_limits() {
     opts.licence_dir_override = QStringLiteral("/nonexistent_mie_licence_dir_for_t07");
     MainWindow w(opts);
     w.show();
-    w.tabWidget()->setCurrentIndex(4);
+    w.setAboutExpanded(true);
 
     const QString about = w.visibleAboutPageText();
     const QString s_accounts = QStringLiteral(
@@ -1226,7 +1250,6 @@ void MieUiAcceptanceTests::test_T12_malformed_service_answers() {
     {
         MainWindow w(base_window_options(good_ep.endpoint.name));
         w.show();
-        w.tabWidget()->setCurrentIndex(1);
         mie::ScanResult clean = base_result();
         clean.state = mie::ScanState::Scanned;
         clean.verdict = "CLEAN";
@@ -1378,7 +1401,6 @@ void MieUiAcceptanceTests::test_T14_rules_degraded_off_and_refusal() {
 
     MainWindow w(base_window_options(ep.endpoint.name));
     w.show();
-    w.tabWidget()->setCurrentIndex(1);
 
     // 1a. Consistent result with rules DEGRADED and state not_fully_scanned
     {

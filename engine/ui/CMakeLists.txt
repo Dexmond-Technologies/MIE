@@ -56,6 +56,10 @@ target_link_libraries(mie_ui_channel PUBLIC nlohmann_json::nlohmann_json)
 
 # ---- UI core library (shared between mie-ui and mie_ui_tests) ----------------------
 add_library(mie_ui_lib STATIC
+  src/arctic_theme.hpp
+  src/arctic_theme.cpp
+  src/arctic_widgets.hpp
+  src/arctic_widgets.cpp
   src/ui_strings.hpp
   src/ui_strings.cpp
   src/text_sanitize.hpp
