@@ -181,7 +181,7 @@ void ServiceClient::requestStatus() {
             return;
         }
         status_queued_ = true;
-        queue_.push_back(Task{TaskKind::Status, {}});
+        queue_.push_back(Task{TaskKind::Status, {}, {}, {}, 0});
     }
     cv_.notify_one();
 }
@@ -192,7 +192,7 @@ void ServiceClient::requestScan(const QString& path) {
     std::string path_str(utf8.constData(), static_cast<std::size_t>(utf8.size()));
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        queue_.push_back(Task{TaskKind::Scan, std::move(path_str)});
+        queue_.push_back(Task{TaskKind::Scan, std::move(path_str), {}, {}, 0});
     }
     cv_.notify_one();
 }
