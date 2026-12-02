@@ -245,15 +245,26 @@ void MieUiAcceptanceTests::test_T01_no_service() {
 // and nothing else.
 void MieUiAcceptanceTests::test_T02_real_service() {
     TestEndpoint ep("t02_real");
+    QTemporaryDir quar_dir;
+    QVERIFY(quar_dir.isValid());
     QProcess svc;
     svc.start(mie_service_bin_, {QStringLiteral("--endpoint"),
-                                 QString::fromUtf8(ep.endpoint.name.c_str())});
+                                 QString::fromUtf8(ep.endpoint.name.c_str()),
+                                 QStringLiteral("--quarantine"),
+                                 QDir::toNativeSeparators(quar_dir.path())});
     QVERIFY2(svc.waitForStarted(5000), "mie-service failed to start");
 
     const bool ready = wait_for_service_ready(ep.endpoint, svc);
     QVERIFY2(ready, "mie-service did not answer ping in time");
 
-    MainWindow w(base_window_options(ep.endpoint.name));
+    bool confirm_answer = false;
+    int confirm_calls = 0;
+    MainWindowOptions opts = base_window_options(ep.endpoint.name);
+    opts.confirm_fn = [&](const QString&, const QString&) {
+        ++confirm_calls;
+        return confirm_answer;
+    };
+    MainWindow w(opts);
     w.show();
 
     // 1. State panel: the engine is present. "starting" is allowed for at most 120 s (as the package
@@ -290,12 +301,14 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     QTemporaryDir files;
     QVERIFY(files.isValid());
     const QString plain = QDir(files.path()).absoluteFilePath(QStringLiteral("plain.txt"));
+    QByteArray plain_bytes;
+    for (int i = 0; i < 20; ++i) {
+        plain_bytes.append("A plain text file with nothing in it worth a finding.\n");
+    }
     {
         QFile f(plain);
         QVERIFY(f.open(QIODevice::WriteOnly));
-        for (int i = 0; i < 20; ++i) {
-            f.write("A plain text file with nothing in it worth a finding.\n");
-        }
+        QCOMPARE(f.write(plain_bytes), plain_bytes.size());
     }
     w.tabWidget()->setCurrentIndex(1);
     QSignalSpy scan_spy(&w, &MainWindow::scanApplied);
@@ -310,16 +323,92 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     QVERIFY2(page.contains(QStringLiteral("Profile: ") + profile), qPrintable(page));
     QVERIFY2(page.contains(QStringLiteral("Rule-set state: ON")), qPrintable(page));
     QVERIFY2(!page.contains(QStringLiteral("Not available in this build.")), qPrintable(page));
+    QVERIFY(!w.scanQuarantineButton()->isHidden());
 
-    // 3. Since S6 the service answers quarantine.list ({"ok":true,"items":[...]}, INTERFACES.md), which
-    //    the window does not read yet: KNOWN GAP, the page shows exactly the not-understood sentence and
-    //    no controls. Reading the list (and asserting the real list page here) is UI-Q1, required for v1.
+    // 3. Quarantine page (UI-Q1): reads real quarantine.list (initially empty), then exercises
+    //    confirmation-gated add, restore (byte-identical) and permanent delete against real mie-service.
     QSignalSpy quar_spy(&w, &MainWindow::quarantineApplied);
     w.tabWidget()->setCurrentIndex(2);
     QVERIFY(quar_spy.wait(5000));
-    QCOMPARE(w.visibleQuarantinePageText(),
-             QStringLiteral("MIE's background service gave an answer this program does not understand."));
-    QVERIFY(w.quarantineControlsBox()->isHidden());
+    QVERIFY(!w.quarantineControlsBox()->isHidden());
+    QVERIFY2(w.visibleQuarantinePageText().contains(QStringLiteral("No files in quarantine.")),
+             qPrintable(w.visibleQuarantinePageText()));
+    QCOMPARE(w.quarantineTable()->rowCount(), 0);
+
+    // 3a. Declining confirmation must NOT quarantine the file.
+    w.tabWidget()->setCurrentIndex(1);
+    confirm_answer = false;
+    QSignalSpy action_spy(&w, &MainWindow::quarantineActionApplied);
+    QTest::mouseClick(w.scanQuarantineButton(), Qt::LeftButton);
+    QCOMPARE(confirm_calls, 1);
+    QCOMPARE(action_spy.count(), 0);
+    QVERIFY(QFileInfo::exists(plain));
+
+    // 3b. Confirming moves the file into quarantine and refreshes the Quarantine table.
+    confirm_answer = true;
+    quar_spy.clear();
+    QTest::mouseClick(w.scanQuarantineButton(), Qt::LeftButton);
+    QCOMPARE(confirm_calls, 2);
+    QVERIFY(action_spy.wait(10000));
+    if (quar_spy.isEmpty()) {
+        QVERIFY(quar_spy.wait(5000));
+    }
+    QVERIFY(!QFileInfo::exists(plain));
+    QCOMPARE(w.quarantineTable()->rowCount(), 1);
+    QVERIFY(!w.quarantineTable()->item(0, 0)->text().isEmpty());
+
+    // 3c. Restoring the selected item returns byte-identical contents and empties the table.
+    quar_spy.clear();
+    w.tabWidget()->setCurrentIndex(2);
+    QVERIFY(quar_spy.wait(5000));
+    QCOMPARE(w.quarantineTable()->rowCount(), 1);
+    w.quarantineTable()->setCurrentCell(0, 0);
+    action_spy.clear();
+    quar_spy.clear();
+    QTest::mouseClick(w.quarantineRestoreButton(), Qt::LeftButton);
+    QCOMPARE(confirm_calls, 3);
+    QVERIFY(action_spy.wait(10000));
+    if (quar_spy.isEmpty()) {
+        QVERIFY(quar_spy.wait(5000));
+    }
+    QVERIFY(QFileInfo::exists(plain));
+    {
+        QFile restored(plain);
+        QVERIFY(restored.open(QIODevice::ReadOnly));
+        QCOMPARE(restored.readAll(), plain_bytes);
+    }
+    QCOMPARE(w.quarantineTable()->rowCount(), 0);
+
+    // 3d. Re-scan, quarantine again, and permanently delete from quarantine.
+    w.tabWidget()->setCurrentIndex(1);
+    scan_spy.clear();
+    w.scanPathEdit()->setText(QDir::toNativeSeparators(plain));
+    QTest::mouseClick(w.scanSubmitButton(), Qt::LeftButton);
+    QVERIFY(scan_spy.wait(30000));
+    action_spy.clear();
+    quar_spy.clear();
+    QTest::mouseClick(w.scanQuarantineButton(), Qt::LeftButton);
+    QCOMPARE(confirm_calls, 4);
+    QVERIFY(action_spy.wait(10000));
+    if (quar_spy.isEmpty()) {
+        QVERIFY(quar_spy.wait(5000));
+    }
+    QCOMPARE(w.quarantineTable()->rowCount(), 1);
+
+    quar_spy.clear();
+    w.tabWidget()->setCurrentIndex(2);
+    QVERIFY(quar_spy.wait(5000));
+    w.quarantineTable()->setCurrentCell(0, 0);
+    action_spy.clear();
+    quar_spy.clear();
+    QTest::mouseClick(w.quarantineDeleteButton(), Qt::LeftButton);
+    QCOMPARE(confirm_calls, 5);
+    QVERIFY(action_spy.wait(10000));
+    if (quar_spy.isEmpty()) {
+        QVERIFY(quar_spy.wait(5000));
+    }
+    QCOMPARE(w.quarantineTable()->rowCount(), 0);
+    QVERIFY(!QFileInfo::exists(plain));
 
     // 4. Trusted files page shows "Not available in this build." and nothing else.
     QSignalSpy trust_spy(&w, &MainWindow::trustedApplied);
@@ -335,8 +424,8 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     report_case("PASS", "T-2",
                 ("real mie-service (staged, engine present): engine ready, folder watching off, rules ON, no absent notice; "
                  "a plain file scanned: State scanned, Verdict CLEAN, Engine version " + version.toStdString() +
-                 ", Profile " + profile.toStdString() + ", Rule-set state ON; trusted page shows \"Not available in this build.\"; "
-                 "KNOWN GAP: quarantine page not understood; the window does not yet read quarantine.list (INTERFACES L96)").c_str());
+                 ", Profile " + profile.toStdString() + ", Rule-set state ON; UI-Q1 quarantine list/add/restore/delete "
+                 "verified with explicit confirmation and byte-identical restore; trusted page shows \"Not available in this build.\"").c_str());
 }
 
 void MieUiAcceptanceTests::test_T03_status_combinations() {
@@ -791,7 +880,8 @@ void MieUiAcceptanceTests::test_T08_word_check() {
     }
 
     report_case("PASS", "T-8",
-                "src/ui_strings.cpp and all 68 text constants passed forbidden-word and speed/memory checks (self-test verified)");
+                "src/ui_strings.cpp and all " + std::to_string(strings::all_texts().size()) +
+                    " text constants passed forbidden-word and speed/memory checks (self-test verified)");
 }
 
 void MieUiAcceptanceTests::test_T09_close_tray_and_service_survives() {

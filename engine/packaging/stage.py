@@ -192,10 +192,16 @@ def windows_system32_provides(dll_name: str) -> bool:
 
 
 def stage_windows_shared_libs(
-    stage_dir: Path, build_dir: Path, initial_binaries: list[Path], with_ui: bool
+    stage_dir: Path,
+    build_dir: Path,
+    initial_binaries: list[Path],
+    with_ui: bool,
+    qt_dir: Path | None = None,
 ) -> list[str]:
     dumpbin, crt_dirs = find_vs_tools()
     search_dirs: list[Path] = [build_dir / "Release", build_dir]
+    if qt_dir is not None and (qt_dir / "bin").is_dir():
+        search_dirs.append(qt_dir / "bin")
     for bin_dir in sorted((build_dir / "vcpkg_installed").glob("*/bin")):
         if bin_dir.is_dir():
             search_dirs.append(bin_dir)
@@ -204,7 +210,7 @@ def stage_windows_shared_libs(
     for d in crt_dirs:
         for dll in d.glob("*.dll"):
             lookup.setdefault(dll.name.lower(), (dll, "msvc-crt"))
-    # Prefer vcpkg/build DLLs for third-party dependencies, CRT Redist for MSVC runtime
+    # Prefer vcpkg/Qt/build DLLs for third-party dependencies, CRT Redist for MSVC runtime
     for d in reversed(search_dirs):
         if d.is_dir():
             for dll in d.glob("*.dll"):
@@ -216,11 +222,19 @@ def stage_windows_shared_libs(
 
     if with_ui:
         # Stage Qt Windows platform plugin as separate replaceable file
-        qwin_candidates = list(
+        qwin_candidates: list[Path] = []
+        if qt_dir is not None:
+            cand = qt_dir / "plugins" / "platforms" / "qwindows.dll"
+            if cand.is_file():
+                qwin_candidates.append(cand)
+        qwin_candidates.extend(
             (build_dir / "vcpkg_installed").glob("*/Qt6/plugins/platforms/qwindows.dll")
-        ) + list((build_dir / "vcpkg_installed").glob("*/plugins/platforms/qwindows.dll"))
+        )
+        qwin_candidates.extend(
+            (build_dir / "vcpkg_installed").glob("*/plugins/platforms/qwindows.dll")
+        )
         if not qwin_candidates:
-            raise RuntimeError("WITH_UI=ON: qwindows.dll platform plugin not found in vcpkg_installed")
+            raise RuntimeError("WITH_UI=ON: qwindows.dll platform plugin not found in QT_DIR or vcpkg_installed")
         plat_dir = stage_dir / "plugins" / "platforms"
         plat_dir.mkdir(parents=True, exist_ok=True)
         qwin_dst = plat_dir / "qwindows.dll"
@@ -279,7 +293,11 @@ def strip_elf(path: Path) -> None:
 
 
 def stage_linux_shared_libs(
-    stage_dir: Path, build_dir: Path, initial_binaries: list[Path], with_ui: bool
+    stage_dir: Path,
+    build_dir: Path,
+    initial_binaries: list[Path],
+    with_ui: bool,
+    qt_dir: Path | None = None,
 ) -> None:
     for b in initial_binaries:
         strip_elf(b)
@@ -288,11 +306,19 @@ def stage_linux_shared_libs(
     lib_dir = stage_dir / "lib"
 
     if with_ui:
-        qxcb_candidates = list(
+        qxcb_candidates: list[Path] = []
+        if qt_dir is not None:
+            cand = qt_dir / "plugins" / "platforms" / "libqxcb.so"
+            if cand.is_file():
+                qxcb_candidates.append(cand)
+        qxcb_candidates.extend(
             (build_dir / "vcpkg_installed").glob("*/Qt6/plugins/platforms/libqxcb.so")
-        ) + list((build_dir / "vcpkg_installed").glob("*/plugins/platforms/libqxcb.so"))
+        )
+        qxcb_candidates.extend(
+            (build_dir / "vcpkg_installed").glob("*/plugins/platforms/libqxcb.so")
+        )
         if not qxcb_candidates:
-            raise RuntimeError("WITH_UI=ON: libqxcb.so platform plugin not found in vcpkg_installed")
+            raise RuntimeError("WITH_UI=ON: libqxcb.so platform plugin not found in QT_DIR or vcpkg_installed")
         plat_dir = stage_dir / "plugins" / "platforms"
         plat_dir.mkdir(parents=True, exist_ok=True)
         qxcb_dst = plat_dir / "libqxcb.so"
@@ -300,17 +326,27 @@ def stage_linux_shared_libs(
         strip_elf(qxcb_dst)
         os.chmod(qxcb_dst, 0o755)
         queue.append(qxcb_dst)
+        if qt_dir is not None:
+            qoff = qt_dir / "plugins" / "platforms" / "libqoffscreen.so"
+            if qoff.is_file():
+                qoff_dst = plat_dir / "libqoffscreen.so"
+                shutil.copy2(qoff, qoff_dst)
+                strip_elf(qoff_dst)
+                os.chmod(qoff_dst, 0o755)
+                queue.append(qoff_dst)
         (stage_dir / "qt.conf").write_text(
             "[Paths]\nPlugins = plugins\nLibraries = lib\n", encoding="utf-8"
         )
 
-    vcpkg_lib_dirs = [
+    extra_lib_dirs = [
         str(p) for p in sorted((build_dir / "vcpkg_installed").glob("*/lib")) if p.is_dir()
     ]
+    if qt_dir is not None and (qt_dir / "lib").is_dir():
+        extra_lib_dirs.insert(0, str(qt_dir / "lib"))
     env = os.environ.copy()
-    if vcpkg_lib_dirs:
+    if extra_lib_dirs:
         existing = env.get("LD_LIBRARY_PATH", "")
-        env["LD_LIBRARY_PATH"] = ":".join(vcpkg_lib_dirs + ([existing] if existing else []))
+        env["LD_LIBRARY_PATH"] = ":".join(extra_lib_dirs + ([existing] if existing else []))
 
     staged_libs: set[str] = set()
     while queue:
@@ -367,6 +403,15 @@ def find_vcpkg_copyright(build_dir: Path, port_name: str) -> Path:
     )
 
 
+def detect_qt_sdk_version(qt_dir: Path) -> str:
+    cfg = qt_dir / "lib" / "cmake" / "Qt6" / "Qt6ConfigVersion.cmake"
+    if cfg.is_file():
+        m = re.search(r'set\s*\(\s*PACKAGE_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+)"\s*\)', cfg.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            return m.group(1)
+    return "6.8.3"
+
+
 def populate_licenses(
     stage_dir: Path,
     build_dir: Path,
@@ -374,6 +419,7 @@ def populate_licenses(
     pins: dict,
     with_ui: bool,
     staged_crt: list[str],
+    qt_dir: Path | None = None,
 ) -> None:
     licenses_dir = stage_dir / "licenses"
     licenses_dir.mkdir(parents=True, exist_ok=True)
@@ -416,14 +462,23 @@ def populate_licenses(
         )
 
     if with_ui:
-        qt_ver, _ = read_port_metadata(vcpkg_root, "qtbase")
-        qt_copyright = find_vcpkg_copyright(build_dir, "qtbase")
+        if qt_dir is not None:
+            qt_ver = detect_qt_sdk_version(qt_dir)
+            qt_tag_note = f"v{qt_ver} (official Qt {qt_ver} dynamic SDK)"
+            qt_lic_text = (
+                f"Qt {qt_ver} (Qt Core, Qt Gui, Qt Widgets, platform plugins)\n"
+                "Copyright (C) The Qt Company Ltd. and other contributors.\n"
+                "Licensed under the GNU Lesser General Public License version 3 (LGPL-3.0-only).\n"
+                "See licenses/LGPL-3.0.txt, licenses/GPL-3.0.txt, licenses/QT-LGPL-NOTICE.txt, and licenses/QT-SOURCE-OFFER.txt.\n"
+            )
+        else:
+            qt_ver, _ = read_port_metadata(vcpkg_root, "qtbase")
+            qt_tag_note = f"v{qt_ver} (vcpkg commit {pins['vcpkg_commit']})"
+            qt_copyright = find_vcpkg_copyright(build_dir, "qtbase")
+            qt_lic_text = qt_copyright.read_text(encoding="utf-8", errors="replace")
         qt_lic_dst = licenses_dir / "qtbase-LICENSE.txt"
         qt_lic_dst.write_bytes(
-            qt_copyright.read_text(encoding="utf-8", errors="replace")
-            .replace("\r\n", "\n")
-            .replace("\n", nl)
-            .encode("utf-8")
+            qt_lic_text.replace("\r\n", "\n").replace("\n", nl).encode("utf-8")
         )
         for fname in (
             "LGPL-3.0.txt",
@@ -445,7 +500,7 @@ def populate_licenses(
                 "Component: qtbase (Qt Core, Qt Gui, Qt Widgets, platform plugin)",
                 f"  Version:         {qt_ver}",
                 "  Upstream repo:   https://code.qt.io/qt/qtbase.git",
-                f"  Upstream tag:    v{qt_ver} (vcpkg commit {pins['vcpkg_commit']})",
+                f"  Upstream tag:    {qt_tag_note}",
                 "  Licence:         LGPL-3.0-only (dynamic shared libraries, replaceable)",
                 "  Licence text:    licenses/LGPL-3.0.txt, licenses/GPL-3.0.txt, licenses/qtbase-LICENSE.txt",
                 "  Source offer:    licenses/QT-SOURCE-OFFER.txt",
@@ -563,6 +618,11 @@ def main() -> int:
         type=parse_bool_flag,
         help="Stage mie-ui and Qt 6 LGPL shared libraries/notices (default OFF)",
     )
+    parser.add_argument(
+        "--qt-dir",
+        default=os.environ.get("QT_DIR", ""),
+        help="Path to pinned Qt 6.8.3 SDK directory (optional; used when WITH_UI=ON)",
+    )
     parser.add_argument("--commit", default=None)
     args = parser.parse_args()
 
@@ -575,6 +635,7 @@ def main() -> int:
     build_dir = Path(args.build_dir).resolve()
     stage_dir = Path(args.stage_dir).resolve()
     manifest_path = Path(args.manifest).resolve()
+    qt_dir = Path(args.qt_dir).resolve() if args.qt_dir.strip() else None
 
     verify_vcpkg_commit(vcpkg_root, pins["vcpkg_commit"])
 
@@ -606,6 +667,13 @@ def main() -> int:
     ]
     if args.with_ui:
         cmake_cmd.append("-DWITH_UI=ON")
+        if qt_dir is not None:
+            cmake_cmd.extend(
+                [
+                    f"-DCMAKE_PREFIX_PATH={qt_dir}",
+                    f"-DQt6_DIR={qt_dir / 'lib' / 'cmake' / 'Qt6'}",
+                ]
+            )
     if os.name != "nt":
         cmake_cmd.extend(
             [
@@ -651,7 +719,12 @@ def main() -> int:
     staged_programs: list[Path] = []
     for target in targets:
         fname = f"{target}{exe_suffix}"
-        candidates = [build_dir / "Release" / fname, build_dir / fname]
+        candidates = [
+            build_dir / "Release" / fname,
+            build_dir / fname,
+            build_dir / "ui" / "Release" / fname,
+            build_dir / "ui" / fname,
+        ]
         src = next((c for c in candidates if c.is_file()), None)
         if src is None:
             raise RuntimeError(f"Built program {fname} not found in {candidates}")
@@ -669,14 +742,14 @@ def main() -> int:
     staged_crt: list[str] = []
     if os.name == "nt":
         staged_crt = stage_windows_shared_libs(
-            stage_dir, build_dir, staged_programs, args.with_ui
+            stage_dir, build_dir, staged_programs, args.with_ui, qt_dir
         )
     else:
-        stage_linux_shared_libs(stage_dir, build_dir, staged_programs, args.with_ui)
+        stage_linux_shared_libs(stage_dir, build_dir, staged_programs, args.with_ui, qt_dir)
 
     signed = is_signing_configured()
     populate_licenses(
-        stage_dir, build_dir, vcpkg_root, pins, args.with_ui, staged_crt
+        stage_dir, build_dir, vcpkg_root, pins, args.with_ui, staged_crt, qt_dir
     )
     write_readme(stage_dir, wording, version, short_sha, signed, args.with_ui)
     data_pins = stage_data(stage_dir, build_dir)

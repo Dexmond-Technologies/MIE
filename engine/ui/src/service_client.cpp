@@ -200,7 +200,51 @@ void ServiceClient::requestScan(const QString& path) {
 void ServiceClient::requestQuarantineList() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        queue_.push_back(Task{TaskKind::QuarantineList, {}});
+        queue_.push_back(Task{TaskKind::QuarantineList, {}, {}, {}, 0});
+    }
+    cv_.notify_one();
+}
+
+void ServiceClient::requestQuarantineAdd(const QString& path,
+                                         const QString& sha256,
+                                         const QString& verdict,
+                                         int score) {
+    const QByteArray p = path.toUtf8();
+    const QByteArray h = sha256.toUtf8();
+    const QByteArray v = verdict.toUtf8();
+    Task task;
+    task.kind = TaskKind::QuarantineAdd;
+    task.argument.assign(p.constData(), static_cast<std::size_t>(p.size()));
+    task.sha256.assign(h.constData(), static_cast<std::size_t>(h.size()));
+    task.verdict.assign(v.constData(), static_cast<std::size_t>(v.size()));
+    task.score = score;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(task));
+    }
+    cv_.notify_one();
+}
+
+void ServiceClient::requestQuarantineRestore(const QString& id) {
+    const QByteArray utf8 = id.toUtf8();
+    Task task;
+    task.kind = TaskKind::QuarantineRestore;
+    task.argument.assign(utf8.constData(), static_cast<std::size_t>(utf8.size()));
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(task));
+    }
+    cv_.notify_one();
+}
+
+void ServiceClient::requestQuarantineDelete(const QString& id) {
+    const QByteArray utf8 = id.toUtf8();
+    Task task;
+    task.kind = TaskKind::QuarantineDelete;
+    task.argument.assign(utf8.constData(), static_cast<std::size_t>(utf8.size()));
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(task));
     }
     cv_.notify_one();
 }
@@ -208,7 +252,7 @@ void ServiceClient::requestQuarantineList() {
 void ServiceClient::requestTrustedList() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        queue_.push_back(Task{TaskKind::TrustedList, {}});
+        queue_.push_back(Task{TaskKind::TrustedList, {}, {}, {}, 0});
     }
     cv_.notify_one();
 }
@@ -247,10 +291,37 @@ void ServiceClient::workerLoop() {
                 break;
             }
             case TaskKind::QuarantineList: {
-                ReservedOpReply reply = executeReservedOp("quarantine.list");
+                QuarantineListReply reply = executeQuarantineList();
                 QMetaObject::invokeMethod(
                     this,
-                    [this, reply]() { emit quarantineListFinished(reply); },
+                    [this, reply = std::move(reply)]() { emit quarantineListFinished(reply); },
+                    Qt::QueuedConnection);
+                break;
+            }
+            case TaskKind::QuarantineAdd: {
+                QuarantineActionReply reply =
+                    executeQuarantineAdd(task.argument, task.sha256, task.verdict, task.score);
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, reply = std::move(reply)]() { emit quarantineActionFinished(reply); },
+                    Qt::QueuedConnection);
+                break;
+            }
+            case TaskKind::QuarantineRestore: {
+                QuarantineActionReply reply =
+                    executeQuarantineIdOp(QuarantineActionKind::Restore, "quarantine.restore", task.argument);
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, reply = std::move(reply)]() { emit quarantineActionFinished(reply); },
+                    Qt::QueuedConnection);
+                break;
+            }
+            case TaskKind::QuarantineDelete: {
+                QuarantineActionReply reply =
+                    executeQuarantineIdOp(QuarantineActionKind::Delete, "quarantine.delete", task.argument);
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, reply = std::move(reply)]() { emit quarantineActionFinished(reply); },
                     Qt::QueuedConnection);
                 break;
             }
@@ -425,6 +496,191 @@ ScanReply ServiceClient::executeScan(const std::string& path_utf8) {
         return reply;
     }
     reply.kind = ScanReplyKind::Result;
+    return reply;
+}
+
+QuarantineListReply ServiceClient::executeQuarantineList() {
+    QuarantineListReply reply;
+    const RawCallOutcome raw = performCall("quarantine.list", nlohmann::json::object());
+    switch (raw.channel) {
+        case ChannelState::ServiceNotRunning:
+            reply.kind = QuarantineListReplyKind::ServiceNotRunning;
+            return reply;
+        case ChannelState::HeldByOtherAccount:
+            reply.kind = QuarantineListReplyKind::HeldByOtherAccount;
+            return reply;
+        case ChannelState::BadServiceAnswer:
+            reply.kind = QuarantineListReplyKind::BadServiceAnswer;
+            return reply;
+        case ChannelState::Ok:
+            break;
+    }
+
+    const nlohmann::json& body = raw.response.body;
+    if (is_unknown_op_body(body)) {
+        reply.kind = QuarantineListReplyKind::NotAvailableInBuild;
+        return reply;
+    }
+    const auto ok_it = body.find("ok");
+    if (ok_it == body.end() || !ok_it->is_boolean()) {
+        reply.kind = QuarantineListReplyKind::BadServiceAnswer;
+        return reply;
+    }
+    if (!ok_it->get<bool>()) {
+        reply.kind = QuarantineListReplyKind::Refused;
+        if (body.contains("detail") && body["detail"].is_string() && !body["detail"].get<std::string>().empty()) {
+            reply.detail = body["detail"].get<std::string>();
+        } else if (body.contains("error") && body["error"].is_string()) {
+            reply.detail = body["error"].get<std::string>();
+        }
+        return reply;
+    }
+    const auto items_it = body.find("items");
+    if (items_it == body.end() || !items_it->is_array()) {
+        reply.kind = QuarantineListReplyKind::BadServiceAnswer;
+        return reply;
+    }
+    for (const nlohmann::json& entry : *items_it) {
+        if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_string()) {
+            reply.kind = QuarantineListReplyKind::BadServiceAnswer;
+            reply.items.clear();
+            return reply;
+        }
+        QuarantineItemData item;
+        item.id = entry["id"].get<std::string>();
+        if (entry.contains("original_path") && entry["original_path"].is_string()) {
+            item.original_path = entry["original_path"].get<std::string>();
+        }
+        if (entry.contains("sha256") && entry["sha256"].is_string()) {
+            item.sha256 = entry["sha256"].get<std::string>();
+        }
+        if (entry.contains("size") && entry["size"].is_number_unsigned()) {
+            item.size = entry["size"].get<std::uint64_t>();
+        }
+        if (entry.contains("quarantined_at") && entry["quarantined_at"].is_string()) {
+            item.quarantined_at = entry["quarantined_at"].get<std::string>();
+        }
+        if (entry.contains("verdict") && entry["verdict"].is_string()) {
+            item.verdict = entry["verdict"].get<std::string>();
+        }
+        if (entry.contains("score") && entry["score"].is_number_integer()) {
+            item.score = entry["score"].get<int>();
+        }
+        if (entry.contains("removal") && entry["removal"].is_string()) {
+            item.removal = entry["removal"].get<std::string>();
+        }
+        if (entry.contains("damaged") && entry["damaged"].is_boolean()) {
+            item.damaged = entry["damaged"].get<bool>();
+        }
+        if (entry.contains("damage") && entry["damage"].is_string()) {
+            item.damage = entry["damage"].get<std::string>();
+        }
+        reply.items.push_back(std::move(item));
+    }
+    reply.kind = QuarantineListReplyKind::Items;
+    return reply;
+}
+
+QuarantineActionReply ServiceClient::executeQuarantineAdd(const std::string& path_utf8,
+                                                          const std::string& sha256,
+                                                          const std::string& verdict,
+                                                          int score) {
+    QuarantineActionReply reply;
+    reply.action = QuarantineActionKind::Add;
+    const nlohmann::json req_body = {
+        {"path", path_utf8},
+        {"sha256", sha256},
+        {"verdict", verdict},
+        {"score", score},
+        {"confirm", true},
+    };
+    const RawCallOutcome raw = performCall("quarantine.add", req_body);
+    switch (raw.channel) {
+        case ChannelState::ServiceNotRunning:
+            reply.kind = QuarantineActionReplyKind::ServiceNotRunning;
+            return reply;
+        case ChannelState::HeldByOtherAccount:
+            reply.kind = QuarantineActionReplyKind::HeldByOtherAccount;
+            return reply;
+        case ChannelState::BadServiceAnswer:
+            reply.kind = QuarantineActionReplyKind::BadServiceAnswer;
+            return reply;
+        case ChannelState::Ok:
+            break;
+    }
+    const nlohmann::json& body = raw.response.body;
+    if (is_unknown_op_body(body)) {
+        reply.kind = QuarantineActionReplyKind::NotAvailableInBuild;
+        return reply;
+    }
+    const auto ok_it = body.find("ok");
+    if (ok_it == body.end() || !ok_it->is_boolean()) {
+        reply.kind = QuarantineActionReplyKind::BadServiceAnswer;
+        return reply;
+    }
+    if (!ok_it->get<bool>()) {
+        reply.kind = QuarantineActionReplyKind::Refused;
+        if (body.contains("detail") && body["detail"].is_string() && !body["detail"].get<std::string>().empty()) {
+            reply.detail = body["detail"].get<std::string>();
+        } else if (body.contains("error") && body["error"].is_string()) {
+            reply.detail = body["error"].get<std::string>();
+        }
+        return reply;
+    }
+    reply.kind = QuarantineActionReplyKind::Ok;
+    if (body.contains("item") && body["item"].is_object() && body["item"].contains("id") &&
+        body["item"]["id"].is_string()) {
+        reply.detail = body["item"]["id"].get<std::string>();
+    }
+    return reply;
+}
+
+QuarantineActionReply ServiceClient::executeQuarantineIdOp(QuarantineActionKind action,
+                                                           const std::string& op,
+                                                           const std::string& id) {
+    QuarantineActionReply reply;
+    reply.action = action;
+    const nlohmann::json req_body = {
+        {"id", id},
+        {"confirm", true},
+    };
+    const RawCallOutcome raw = performCall(op, req_body);
+    switch (raw.channel) {
+        case ChannelState::ServiceNotRunning:
+            reply.kind = QuarantineActionReplyKind::ServiceNotRunning;
+            return reply;
+        case ChannelState::HeldByOtherAccount:
+            reply.kind = QuarantineActionReplyKind::HeldByOtherAccount;
+            return reply;
+        case ChannelState::BadServiceAnswer:
+            reply.kind = QuarantineActionReplyKind::BadServiceAnswer;
+            return reply;
+        case ChannelState::Ok:
+            break;
+    }
+    const nlohmann::json& body = raw.response.body;
+    if (is_unknown_op_body(body)) {
+        reply.kind = QuarantineActionReplyKind::NotAvailableInBuild;
+        return reply;
+    }
+    const auto ok_it = body.find("ok");
+    if (ok_it == body.end() || !ok_it->is_boolean()) {
+        reply.kind = QuarantineActionReplyKind::BadServiceAnswer;
+        return reply;
+    }
+    if (!ok_it->get<bool>()) {
+        reply.kind = QuarantineActionReplyKind::Refused;
+        if (body.contains("detail") && body["detail"].is_string() && !body["detail"].get<std::string>().empty()) {
+            reply.detail = body["detail"].get<std::string>();
+        } else if (body.contains("error") && body["error"].is_string()) {
+            reply.detail = body["error"].get<std::string>();
+        }
+        return reply;
+    }
+    reply.kind = QuarantineActionReplyKind::Ok;
+    if (body.contains("restored_to") && body["restored_to"].is_string()) {
+        reply.detail = body["restored_to"].get<std::string>();
+    }
     return reply;
 }
 

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(mie_ui VERSION 0.0.1 LANGUAGES CXX)
 
-# Standalone CMake project for mie-ui (built and tested in GitHub Actions only).
+# Standalone or subdirectory CMake project for mie-ui (Qt 6.8.3 dynamic linking).
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,16 +11,18 @@ set(CMAKE_AUTOMOC ON)
 option(MIE_UI_BUILD_TESTS "Build the Qt Test acceptance suite and test helpers" ON)
 option(MIE_UI_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 
-if(MSVC)
-  add_compile_options(/W4 /WX /permissive- /utf-8)
-  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS)
-else()
-  add_compile_options(-Wall -Wextra -Wpedantic -Werror)
-endif()
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  if(MSVC)
+    add_compile_options(/W4 /WX /permissive- /utf-8)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS)
+  else()
+    add_compile_options(-Wall -Wextra -Wpedantic -Werror)
+  endif()
 
-if(MIE_UI_SANITIZE AND NOT MSVC)
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-  add_link_options(-fsanitize=address,undefined)
+  if(MIE_UI_SANITIZE AND NOT MSVC)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+    add_link_options(-fsanitize=address,undefined)
+  endif()
 endif()
 
 find_package(nlohmann_json CONFIG REQUIRED)
@@ -75,6 +77,9 @@ target_link_libraries(mie_ui_lib PUBLIC
 # ---- Window and tray program: mie-ui -----------------------------------------------
 add_executable(mie-ui src/main.cpp)
 target_link_libraries(mie-ui PRIVATE mie_ui_lib Qt6::Core Qt6::Gui Qt6::Widgets)
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set_target_properties(mie-ui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
 
 # ---- Acceptance tests (Qt Test, offscreen) -----------------------------------------
 if(MIE_UI_BUILD_TESTS)

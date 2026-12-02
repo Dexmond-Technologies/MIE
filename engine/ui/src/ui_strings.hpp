@@ -77,6 +77,24 @@ extern const char* const kFloorNo;
 
 // Quarantine page
 extern const char* const kQuarantineRefreshButton;
+extern const char* const kQuarantineRestoreButton;
+extern const char* const kQuarantineDeleteButton;
+extern const char* const kQuarantineAddButton;
+extern const char* const kQuarantineEmpty;
+extern const char* const kQuarantineColId;
+extern const char* const kQuarantineColPath;
+extern const char* const kQuarantineColVerdict;
+extern const char* const kQuarantineColScore;
+extern const char* const kQuarantineColSha256;
+extern const char* const kQuarantineColTime;
+extern const char* const kQuarantineConfirmTitle;
+extern const char* const kQuarantineConfirmAdd;
+extern const char* const kQuarantineConfirmRestore;
+extern const char* const kQuarantineConfirmDelete;
+extern const char* const kQuarantineAddedPrefix;
+extern const char* const kQuarantineRestoredPrefix;
+extern const char* const kQuarantineDeleted;
+extern const char* const kQuarantineRefusedPrefix;
 
 // Trusted files page
 extern const char* const kTrustedRefreshButton;
@@ -97,6 +115,6 @@ struct NamedText {
 };
 
 // Every user-facing text constant for automated word auditing (T-8).
-std::array<NamedText, 68> all_texts();
+std::array<NamedText, 86> all_texts();
 
 }  // namespace mie::ui::strings

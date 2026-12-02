@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <QObject>
 #include <QString>
@@ -64,6 +65,55 @@ struct ReservedOpReply {
     ReservedOpReplyKind kind = ReservedOpReplyKind::ServiceNotRunning;
 };
 
+struct QuarantineItemData {
+    std::string id;
+    std::string original_path;
+    std::string sha256;
+    std::uint64_t size = 0;
+    std::string quarantined_at;
+    std::string verdict;
+    int score = 0;
+    std::string removal;
+    bool damaged = false;
+    std::string damage;
+};
+
+enum class QuarantineListReplyKind {
+    Items,
+    Refused,
+    NotAvailableInBuild,
+    ServiceNotRunning,
+    HeldByOtherAccount,
+    BadServiceAnswer,
+};
+
+struct QuarantineListReply {
+    QuarantineListReplyKind kind = QuarantineListReplyKind::ServiceNotRunning;
+    std::vector<QuarantineItemData> items;
+    std::string detail;
+};
+
+enum class QuarantineActionKind {
+    Add,
+    Restore,
+    Delete,
+};
+
+enum class QuarantineActionReplyKind {
+    Ok,
+    Refused,
+    NotAvailableInBuild,
+    ServiceNotRunning,
+    HeldByOtherAccount,
+    BadServiceAnswer,
+};
+
+struct QuarantineActionReply {
+    QuarantineActionReplyKind kind = QuarantineActionReplyKind::ServiceNotRunning;
+    QuarantineActionKind action = QuarantineActionKind::Add;
+    std::string detail;
+};
+
 using ConnectFunction = std::function<std::unique_ptr<mie::channel::Connection>(
     const mie::channel::Endpoint&, mie::channel::ConnectStatus&, std::string&)>;
 
@@ -86,12 +136,16 @@ public:
     void requestStatus();
     void requestScan(const QString& path);
     void requestQuarantineList();
+    void requestQuarantineAdd(const QString& path, const QString& sha256, const QString& verdict, int score);
+    void requestQuarantineRestore(const QString& id);
+    void requestQuarantineDelete(const QString& id);
     void requestTrustedList();
 
 signals:
     void statusFinished(const mie::ui::StatusReply& reply);
     void scanFinished(const mie::ui::ScanReply& reply);
-    void quarantineListFinished(const mie::ui::ReservedOpReply& reply);
+    void quarantineListFinished(const mie::ui::QuarantineListReply& reply);
+    void quarantineActionFinished(const mie::ui::QuarantineActionReply& reply);
     void trustedListFinished(const mie::ui::ReservedOpReply& reply);
 
 private:
@@ -99,12 +153,18 @@ private:
         Status,
         Scan,
         QuarantineList,
+        QuarantineAdd,
+        QuarantineRestore,
+        QuarantineDelete,
         TrustedList,
     };
 
     struct Task {
         TaskKind kind = TaskKind::Status;
         std::string argument;
+        std::string sha256;
+        std::string verdict;
+        int score = 0;
     };
 
     struct RawCallOutcome {
@@ -116,6 +176,14 @@ private:
     RawCallOutcome performCall(const std::string& op, const nlohmann::json& body);
     StatusReply executeStatus();
     ScanReply executeScan(const std::string& path_utf8);
+    QuarantineListReply executeQuarantineList();
+    QuarantineActionReply executeQuarantineAdd(const std::string& path_utf8,
+                                               const std::string& sha256,
+                                               const std::string& verdict,
+                                               int score);
+    QuarantineActionReply executeQuarantineIdOp(QuarantineActionKind action,
+                                                const std::string& op,
+                                                const std::string& id);
     ReservedOpReply executeReservedOp(const std::string& op);
 
     std::mutex mutex_;

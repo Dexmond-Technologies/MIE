@@ -11,6 +11,7 @@ option(MIE_BUILD_TESTS "Build the unit tests and register the CI tests" ON)
 option(MIE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(MIE_FUZZ_ONLY "Build only the fuzz targets (Clang, libFuzzer)" OFF)
 option(MIE_WITH_RULES "Build the rules engine (YARA 4.5.1 from engine/vcpkg-ports, manifest feature 'rules')" OFF)
+option(WITH_UI "Build the Qt 6 desktop window and tray (mie-ui)" OFF)
 set(MIE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH "Repository root (holds the Python reference)")
 
 if(MSVC)
@@ -470,4 +471,10 @@ if(MIE_BUILD_TESTS)
                      $<TARGET_FILE:mie-parity-run> ${MIE_REPO_ROOT})
     set_tests_properties(d14_cases PROPERTIES TIMEOUT 600)
   endif()
+endif()
+
+# ---- Qt 6 desktop window and tray (mie-ui), optional (MV-3) ------------------------
+if(WITH_UI)
+  set(MIE_UI_BUILD_TESTS OFF CACHE BOOL "Build the Qt Test acceptance suite and test helpers" FORCE)
+  add_subdirectory(ui)
 endif()

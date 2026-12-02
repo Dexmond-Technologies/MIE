@@ -74,6 +74,24 @@ const char* const kFloorYes = "yes";
 const char* const kFloorNo = "no";
 
 const char* const kQuarantineRefreshButton = "Refresh quarantine list";
+const char* const kQuarantineRestoreButton = "Restore selected";
+const char* const kQuarantineDeleteButton = "Delete selected";
+const char* const kQuarantineAddButton = "Move to quarantine...";
+const char* const kQuarantineEmpty = "No files in quarantine.";
+const char* const kQuarantineColId = "ID";
+const char* const kQuarantineColPath = "Original path";
+const char* const kQuarantineColVerdict = "Verdict";
+const char* const kQuarantineColScore = "Score";
+const char* const kQuarantineColSha256 = "SHA-256";
+const char* const kQuarantineColTime = "Quarantined at";
+const char* const kQuarantineConfirmTitle = "Confirm quarantine action";
+const char* const kQuarantineConfirmAdd = "Move this file into MIE's quarantine folder?";
+const char* const kQuarantineConfirmRestore = "Restore the selected file to its original path?";
+const char* const kQuarantineConfirmDelete = "Permanently delete the selected quarantined file?";
+const char* const kQuarantineAddedPrefix = "Moved to quarantine: ";
+const char* const kQuarantineRestoredPrefix = "Restored to: ";
+const char* const kQuarantineDeleted = "Quarantined item deleted.";
+const char* const kQuarantineRefusedPrefix = "Quarantine action refused: ";
 const char* const kTrustedRefreshButton = "Refresh trusted list";
 
 const char* const kAboutHeading = "Dexmond MIE";
@@ -89,7 +107,7 @@ const char* const kAboutOpenLicencesButton = "Open licence texts";
 const char* const kLicenceNotInstalled = "licence texts not installed";
 const char* const kLicenceOpened = "Opened licence texts folder.";
 
-std::array<NamedText, 68> all_texts() {
+std::array<NamedText, 86> all_texts() {
     return {{
         {"kProductName", kProductName},
         {"kSettingsOrg", kSettingsOrg},
@@ -150,6 +168,24 @@ std::array<NamedText, 68> all_texts() {
         {"kFloorYes", kFloorYes},
         {"kFloorNo", kFloorNo},
         {"kQuarantineRefreshButton", kQuarantineRefreshButton},
+        {"kQuarantineRestoreButton", kQuarantineRestoreButton},
+        {"kQuarantineDeleteButton", kQuarantineDeleteButton},
+        {"kQuarantineAddButton", kQuarantineAddButton},
+        {"kQuarantineEmpty", kQuarantineEmpty},
+        {"kQuarantineColId", kQuarantineColId},
+        {"kQuarantineColPath", kQuarantineColPath},
+        {"kQuarantineColVerdict", kQuarantineColVerdict},
+        {"kQuarantineColScore", kQuarantineColScore},
+        {"kQuarantineColSha256", kQuarantineColSha256},
+        {"kQuarantineColTime", kQuarantineColTime},
+        {"kQuarantineConfirmTitle", kQuarantineConfirmTitle},
+        {"kQuarantineConfirmAdd", kQuarantineConfirmAdd},
+        {"kQuarantineConfirmRestore", kQuarantineConfirmRestore},
+        {"kQuarantineConfirmDelete", kQuarantineConfirmDelete},
+        {"kQuarantineAddedPrefix", kQuarantineAddedPrefix},
+        {"kQuarantineRestoredPrefix", kQuarantineRestoredPrefix},
+        {"kQuarantineDeleted", kQuarantineDeleted},
+        {"kQuarantineRefusedPrefix", kQuarantineRefusedPrefix},
         {"kTrustedRefreshButton", kTrustedRefreshButton},
         {"kAboutHeading", kAboutHeading},
         {"kAboutAccountsSentence", kAboutAccountsSentence},

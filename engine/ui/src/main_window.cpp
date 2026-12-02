@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QPoint>
@@ -90,6 +91,8 @@ MainWindow::MainWindow(MainWindowOptions options, QWidget* parent)
             this, &MainWindow::onScanFinished);
     connect(&client_, &ServiceClient::quarantineListFinished,
             this, &MainWindow::onQuarantineFinished);
+    connect(&client_, &ServiceClient::quarantineActionFinished,
+            this, &MainWindow::onQuarantineActionFinished);
     connect(&client_, &ServiceClient::trustedListFinished,
             this, &MainWindow::onTrustedFinished);
 
@@ -227,6 +230,15 @@ QWidget* MainWindow::buildScanPage() {
     result_layout->addWidget(scan_no_findings_label_);
     result_layout->addWidget(scan_findings_table_, 1);
 
+    auto* scan_action_row = new QHBoxLayout();
+    scan_quarantine_button_ =
+        new QPushButton(QString::fromUtf8(strings::kQuarantineAddButton), scan_result_box_);
+    connect(scan_quarantine_button_, &QPushButton::clicked, this, &MainWindow::onQuarantineScannedFile);
+    scan_quarantine_button_->setVisible(false);
+    scan_action_row->addWidget(scan_quarantine_button_);
+    scan_action_row->addStretch(1);
+    result_layout->addLayout(scan_action_row);
+
     scan_result_box_->setVisible(false);
     layout->addWidget(scan_result_box_, 1);
     layout->addStretch(1);
@@ -242,8 +254,16 @@ QWidget* MainWindow::buildQuarantinePage() {
     bar->setContentsMargins(0, 0, 0, 0);
     quarantine_refresh_button_ =
         new QPushButton(QString::fromUtf8(strings::kQuarantineRefreshButton), quarantine_controls_box_);
+    quarantine_restore_button_ =
+        new QPushButton(QString::fromUtf8(strings::kQuarantineRestoreButton), quarantine_controls_box_);
+    quarantine_delete_button_ =
+        new QPushButton(QString::fromUtf8(strings::kQuarantineDeleteButton), quarantine_controls_box_);
     connect(quarantine_refresh_button_, &QPushButton::clicked, this, &MainWindow::refreshQuarantine);
+    connect(quarantine_restore_button_, &QPushButton::clicked, this, &MainWindow::onRestoreSelectedQuarantine);
+    connect(quarantine_delete_button_, &QPushButton::clicked, this, &MainWindow::onDeleteSelectedQuarantine);
     bar->addWidget(quarantine_refresh_button_);
+    bar->addWidget(quarantine_restore_button_);
+    bar->addWidget(quarantine_delete_button_);
     bar->addStretch(1);
     quarantine_controls_box_->setVisible(false);
     layout->addWidget(quarantine_controls_box_);
@@ -251,7 +271,22 @@ QWidget* MainWindow::buildQuarantinePage() {
     quarantine_notice_label_ =
         make_plain_label(QString::fromUtf8(strings::kCheckingService), quarantine_page_);
     layout->addWidget(quarantine_notice_label_);
-    layout->addStretch(1);
+
+    quarantine_table_ = new QTableWidget(0, 6, quarantine_page_);
+    quarantine_table_->setHorizontalHeaderLabels({
+        QString::fromUtf8(strings::kQuarantineColId),
+        QString::fromUtf8(strings::kQuarantineColPath),
+        QString::fromUtf8(strings::kQuarantineColVerdict),
+        QString::fromUtf8(strings::kQuarantineColScore),
+        QString::fromUtf8(strings::kQuarantineColSha256),
+        QString::fromUtf8(strings::kQuarantineColTime),
+    });
+    quarantine_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    quarantine_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    quarantine_table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    quarantine_table_->horizontalHeader()->setStretchLastSection(true);
+    quarantine_table_->setVisible(false);
+    layout->addWidget(quarantine_table_, 1);
     return quarantine_page_;
 }
 
@@ -385,6 +420,13 @@ void MainWindow::clearScanResult() {
     scan_profile_label_->clear();
     scan_rules_state_label_->clear();
     scan_findings_table_->setRowCount(0);
+    last_scanned_path_.clear();
+    last_scanned_sha256_.clear();
+    last_scanned_verdict_.clear();
+    last_scanned_score_ = 0;
+    if (scan_quarantine_button_ != nullptr) {
+        scan_quarantine_button_->setVisible(false);
+    }
     scan_result_box_->setVisible(false);
 }
 
@@ -630,29 +672,175 @@ void MainWindow::onScanFinished(const ScanReply& reply) {
         scan_findings_table_->setVisible(true);
     }
 
+    last_scanned_path_ = scan_path_edit_->text().trimmed();
+    last_scanned_sha256_ = QString::fromStdString(r.subject.sha256);
+    last_scanned_verdict_ = QString::fromStdString(r.verdict);
+    last_scanned_score_ = r.score;
+    const bool can_quarantine =
+        !last_scanned_path_.isEmpty() && !last_scanned_sha256_.isEmpty() &&
+        (r.state == mie::ScanState::Scanned || r.state == mie::ScanState::NotFullyScanned);
+    scan_quarantine_button_->setVisible(can_quarantine);
+
     scan_result_box_->setVisible(true);
     emit scanApplied();
 }
 
-void MainWindow::onQuarantineFinished(const ReservedOpReply& reply) {
-    // When unknown_op is returned, the page says "Not available in this build." and nothing else.
-    quarantine_controls_box_->setVisible(false);
+bool MainWindow::askConfirmation(const QString& title, const QString& prompt) {
+    if (options_.confirm_fn) {
+        return options_.confirm_fn(title, prompt);
+    }
+    return QMessageBox::question(this, title, prompt, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) ==
+           QMessageBox::Yes;
+}
+
+QString MainWindow::selectedQuarantineId() const {
+    if (quarantine_table_ == nullptr) {
+        return {};
+    }
+    const int row = quarantine_table_->currentRow();
+    if (row < 0 || row >= quarantine_table_->rowCount()) {
+        return {};
+    }
+    const QTableWidgetItem* id_item = quarantine_table_->item(row, 0);
+    return id_item != nullptr ? id_item->text() : QString{};
+}
+
+void MainWindow::onQuarantineScannedFile() {
+    if (last_scanned_path_.isEmpty() || last_scanned_sha256_.isEmpty()) {
+        return;
+    }
+    if (!askConfirmation(QString::fromUtf8(strings::kQuarantineConfirmTitle),
+                         QString::fromUtf8(strings::kQuarantineConfirmAdd))) {
+        return;
+    }
+    client_.requestQuarantineAdd(last_scanned_path_, last_scanned_sha256_, last_scanned_verdict_, last_scanned_score_);
+}
+
+void MainWindow::onRestoreSelectedQuarantine() {
+    const QString id = selectedQuarantineId();
+    if (id.isEmpty()) {
+        return;
+    }
+    if (!askConfirmation(QString::fromUtf8(strings::kQuarantineConfirmTitle),
+                         QString::fromUtf8(strings::kQuarantineConfirmRestore))) {
+        return;
+    }
+    client_.requestQuarantineRestore(id);
+}
+
+void MainWindow::onDeleteSelectedQuarantine() {
+    const QString id = selectedQuarantineId();
+    if (id.isEmpty()) {
+        return;
+    }
+    if (!askConfirmation(QString::fromUtf8(strings::kQuarantineConfirmTitle),
+                         QString::fromUtf8(strings::kQuarantineConfirmDelete))) {
+        return;
+    }
+    client_.requestQuarantineDelete(id);
+}
+
+void MainWindow::onQuarantineFinished(const QuarantineListReply& reply) {
+    quarantine_table_->setRowCount(0);
     switch (reply.kind) {
-        case ReservedOpReplyKind::NotAvailableInBuild:
+        case QuarantineListReplyKind::Items: {
+            quarantine_controls_box_->setVisible(true);
+            if (reply.items.empty()) {
+                quarantine_table_->setVisible(false);
+                quarantine_notice_label_->setText(QString::fromUtf8(strings::kQuarantineEmpty));
+                quarantine_notice_label_->setVisible(true);
+            } else {
+                quarantine_notice_label_->clear();
+                quarantine_notice_label_->setVisible(false);
+                quarantine_table_->setRowCount(static_cast<int>(reply.items.size()));
+                for (std::size_t i = 0; i < reply.items.size(); ++i) {
+                    const QuarantineItemData& item = reply.items[i];
+                    const int row = static_cast<int>(i);
+                    quarantine_table_->setItem(row, 0, new QTableWidgetItem(sanitize_external_text(item.id)));
+                    quarantine_table_->setItem(row, 1, new QTableWidgetItem(sanitize_external_text(item.original_path)));
+                    quarantine_table_->setItem(row, 2, new QTableWidgetItem(sanitize_external_text(item.verdict)));
+                    quarantine_table_->setItem(row, 3, new QTableWidgetItem(QString::number(item.score)));
+                    quarantine_table_->setItem(row, 4, new QTableWidgetItem(sanitize_external_text(item.sha256)));
+                    quarantine_table_->setItem(row, 5, new QTableWidgetItem(sanitize_external_text(item.quarantined_at)));
+                }
+                quarantine_table_->setVisible(true);
+            }
+            emit quarantineApplied();
+            return;
+        }
+        case QuarantineListReplyKind::Refused:
+            quarantine_controls_box_->setVisible(true);
+            quarantine_table_->setVisible(false);
+            quarantine_notice_label_->setText(
+                QString::fromUtf8(strings::kQuarantineRefusedPrefix) + sanitize_external_text(reply.detail));
+            quarantine_notice_label_->setVisible(true);
+            emit quarantineApplied();
+            return;
+        case QuarantineListReplyKind::NotAvailableInBuild:
+            quarantine_controls_box_->setVisible(false);
+            quarantine_table_->setVisible(false);
             quarantine_notice_label_->setText(QString::fromUtf8(strings::kNotAvailableInBuild));
             break;
-        case ReservedOpReplyKind::ServiceNotRunning:
+        case QuarantineListReplyKind::ServiceNotRunning:
+            quarantine_controls_box_->setVisible(false);
+            quarantine_table_->setVisible(false);
             quarantine_notice_label_->setText(QString::fromUtf8(strings::kServiceNotRunning));
             break;
-        case ReservedOpReplyKind::HeldByOtherAccount:
+        case QuarantineListReplyKind::HeldByOtherAccount:
+            quarantine_controls_box_->setVisible(false);
+            quarantine_table_->setVisible(false);
             quarantine_notice_label_->setText(QString::fromUtf8(strings::kHeldByOtherAccount));
             break;
-        case ReservedOpReplyKind::BadServiceAnswer:
+        case QuarantineListReplyKind::BadServiceAnswer:
+            quarantine_controls_box_->setVisible(false);
+            quarantine_table_->setVisible(false);
             quarantine_notice_label_->setText(QString::fromUtf8(strings::kBadServiceAnswer));
             break;
     }
     quarantine_notice_label_->setVisible(true);
     emit quarantineApplied();
+}
+
+void MainWindow::onQuarantineActionFinished(const QuarantineActionReply& reply) {
+    QLabel* target = (reply.action == QuarantineActionKind::Add) ? scan_notice_label_ : quarantine_notice_label_;
+    switch (reply.kind) {
+        case QuarantineActionReplyKind::Ok:
+            if (reply.action == QuarantineActionKind::Add) {
+                target->setText(QString::fromUtf8(strings::kQuarantineAddedPrefix) +
+                                sanitize_external_text(reply.detail));
+                scan_quarantine_button_->setVisible(false);
+            } else if (reply.action == QuarantineActionKind::Restore) {
+                target->setText(QString::fromUtf8(strings::kQuarantineRestoredPrefix) +
+                                sanitize_external_text(reply.detail));
+            } else {
+                target->setText(QString::fromUtf8(strings::kQuarantineDeleted));
+            }
+            target->setVisible(true);
+            client_.requestQuarantineList();
+            break;
+        case QuarantineActionReplyKind::Refused:
+            target->setText(QString::fromUtf8(strings::kQuarantineRefusedPrefix) +
+                            sanitize_external_text(reply.detail));
+            target->setVisible(true);
+            break;
+        case QuarantineActionReplyKind::NotAvailableInBuild:
+            target->setText(QString::fromUtf8(strings::kNotAvailableInBuild));
+            target->setVisible(true);
+            break;
+        case QuarantineActionReplyKind::ServiceNotRunning:
+            target->setText(QString::fromUtf8(strings::kServiceNotRunning));
+            target->setVisible(true);
+            break;
+        case QuarantineActionReplyKind::HeldByOtherAccount:
+            target->setText(QString::fromUtf8(strings::kHeldByOtherAccount));
+            target->setVisible(true);
+            break;
+        case QuarantineActionReplyKind::BadServiceAnswer:
+            target->setText(QString::fromUtf8(strings::kBadServiceAnswer));
+            target->setVisible(true);
+            break;
+    }
+    emit quarantineActionApplied();
 }
 
 void MainWindow::onTrustedFinished(const ReservedOpReply& reply) {
@@ -768,6 +956,18 @@ QString MainWindow::visibleQuarantinePageText() const {
         lines.push_back(quarantine_refresh_button_->text());
     }
     append_if_visible(lines, nullptr, quarantine_notice_label_);
+    if (!quarantine_table_->isHidden()) {
+        for (int r = 0; r < quarantine_table_->rowCount(); ++r) {
+            QStringList cells;
+            for (int c = 0; c < quarantine_table_->columnCount(); ++c) {
+                const QTableWidgetItem* item = quarantine_table_->item(r, c);
+                if (item != nullptr) {
+                    cells.push_back(item->text());
+                }
+            }
+            lines.push_back(cells.join(QStringLiteral(" | ")));
+        }
+    }
     return lines.join(QLatin1Char('\n'));
 }
 

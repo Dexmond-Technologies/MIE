@@ -5,8 +5,8 @@ Qt LGPL-3.0 Notice for Dexmond MIE
 
 When the graphical interface program (mie-ui) is included in Dexmond MIE,
 mie-ui dynamically links against the Qt 6 libraries (Qt Core, Qt Gui,
-Qt Widgets, and the Qt platform plugin) version 6.11.2, built from the
-pinned vcpkg commit 9eec002df1cd109f8f104cd966a763daf9751489.
+Qt Widgets, and the Qt platform plugin) version 6.8.3 (pinned official Qt
+6.8.3 dynamic SDK).
 
 Dexmond MIE uses these Qt libraries under the terms of the GNU Lesser
 General Public License version 3 (LGPL-3.0). Copies of the GNU Lesser
@@ -27,6 +27,6 @@ Replaceable Shared Libraries:
 
   You may replace those Qt shared library files in the installation
   folder with your own interface-compatible build of the same Qt version
-  (6.11.2), and you may modify the Qt libraries and debug such
+  (6.8.3), and you may modify the Qt libraries and debug such
   modifications as permitted by section 4 of the GNU Lesser General
   Public License version 3.

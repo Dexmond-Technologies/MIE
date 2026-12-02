@@ -1,6 +1,7 @@
 // Main window and system tray front end of Dexmond MIE (mie-ui).
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -29,6 +30,8 @@ struct MainWindowOptions {
     QString licence_dir_override;
     bool persist_geometry = true;
     bool auto_initial_refresh = true;
+    // Optional confirmation callback override for headless Qt tests; default shows QMessageBox::question.
+    std::function<bool(const QString&, const QString&)> confirm_fn;
 };
 
 class MainWindow : public QMainWindow {
@@ -70,11 +73,16 @@ public:
     QLabel* scanProfileLabel() const { return scan_profile_label_; }
     QLabel* scanRulesStateLabel() const { return scan_rules_state_label_; }
     QTableWidget* scanFindingsTable() const { return scan_findings_table_; }
+    QPushButton* scanQuarantineButton() const { return scan_quarantine_button_; }
     QString visibleScanPageText() const;
 
     // Quarantine and Trusted pages inspection
     QLabel* quarantineNoticeLabel() const { return quarantine_notice_label_; }
     QWidget* quarantineControlsBox() const { return quarantine_controls_box_; }
+    QTableWidget* quarantineTable() const { return quarantine_table_; }
+    QPushButton* quarantineRefreshButton() const { return quarantine_refresh_button_; }
+    QPushButton* quarantineRestoreButton() const { return quarantine_restore_button_; }
+    QPushButton* quarantineDeleteButton() const { return quarantine_delete_button_; }
     QString visibleQuarantinePageText() const;
 
     QLabel* trustedNoticeLabel() const { return trusted_notice_label_; }
@@ -106,6 +114,7 @@ signals:
     void statusApplied();
     void scanApplied();
     void quarantineApplied();
+    void quarantineActionApplied();
     void trustedApplied();
     void quitRequested();
 
@@ -115,8 +124,12 @@ protected:
 private slots:
     void onStatusFinished(const mie::ui::StatusReply& reply);
     void onScanFinished(const mie::ui::ScanReply& reply);
-    void onQuarantineFinished(const mie::ui::ReservedOpReply& reply);
+    void onQuarantineFinished(const mie::ui::QuarantineListReply& reply);
+    void onQuarantineActionFinished(const mie::ui::QuarantineActionReply& reply);
     void onTrustedFinished(const mie::ui::ReservedOpReply& reply);
+    void onQuarantineScannedFile();
+    void onRestoreSelectedQuarantine();
+    void onDeleteSelectedQuarantine();
     void onChooseScanFile();
     void onOpenLicenceTexts();
     void onTabChanged(int index);
@@ -134,6 +147,8 @@ private:
     void clearScanResult();
     void loadWindowGeometry();
     void saveWindowGeometry() const;
+    bool askConfirmation(const QString& title, const QString& prompt);
+    QString selectedQuarantineId() const;
 
     MainWindowOptions options_;
     ServiceClient client_;
@@ -172,11 +187,19 @@ private:
     QLabel* scan_findings_heading_label_ = nullptr;
     QLabel* scan_no_findings_label_ = nullptr;
     QTableWidget* scan_findings_table_ = nullptr;
+    QPushButton* scan_quarantine_button_ = nullptr;
+    QString last_scanned_path_;
+    QString last_scanned_sha256_;
+    QString last_scanned_verdict_;
+    int last_scanned_score_ = 0;
 
     // Quarantine page widgets
     QWidget* quarantine_page_ = nullptr;
     QWidget* quarantine_controls_box_ = nullptr;
     QPushButton* quarantine_refresh_button_ = nullptr;
+    QPushButton* quarantine_restore_button_ = nullptr;
+    QPushButton* quarantine_delete_button_ = nullptr;
+    QTableWidget* quarantine_table_ = nullptr;
     QLabel* quarantine_notice_label_ = nullptr;
 
     // Trusted page widgets
