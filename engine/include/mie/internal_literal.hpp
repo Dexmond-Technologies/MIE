@@ -26,9 +26,12 @@ consteval std::array<std::uint8_t, N - 1> encode_literal(const char (&lit)[N], s
 
 template <std::size_t M>
 inline std::string decode_literal(const std::array<std::uint8_t, M>& encoded, std::uint8_t key = 0x5Au) {
+    // Volatile key prevents -O3 / LTO constant-folding the decoded plaintext back into .rodata.
+    const volatile std::uint8_t vkey = key;
+    const std::uint8_t k = vkey;
     std::string out(M, '\0');
     for (std::size_t i = 0; i < M; ++i) {
-        const auto mask = static_cast<std::uint8_t>((static_cast<unsigned>(key) + static_cast<unsigned>(i)) & 0xFFu);
+        const auto mask = static_cast<std::uint8_t>((static_cast<unsigned>(k) + static_cast<unsigned>(i)) & 0xFFu);
         out[i] = static_cast<char>(encoded[i] ^ mask);
     }
     return out;

@@ -97,8 +97,8 @@ const std::vector<ChainApis>& chain_apis(bool d2_import_precision) {
                       "WinExec", "ShellExecuteA", "ShellExecuteW", "CreateProcessA", "CreateProcessW"}});
         if (precision) {
             t.push_back({"System Hooking / Keylogging Chain",
-                         {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetKeyState",
-                          "GetKeyboardState", "GetRawInputData", "ToUnicode", "ToUnicodeEx", "ToAscii"}});
+                         {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetRawInputData",
+                          "ToUnicode", "ToUnicodeEx", "ToAscii"}});
         } else {
             t.push_back({"System Hooking / Keylogging Chain",                     // :77-78
                          {"SetWindowsHookExA", "SetWindowsHookExW", "GetAsyncKeyState", "GetForegroundWindow"}});
@@ -310,8 +310,7 @@ ImportAnalysis analyze_imports(const Image& image, const AnalysisOptions& option
     }
     static constexpr std::array<string_view, 2> hooks{"SetWindowsHookExA", "SetWindowsHookExW"};
     static constexpr std::array<string_view, 2> capture_parity{"GetAsyncKeyState", "GetForegroundWindow"};
-    static constexpr std::array<string_view, 7> capture_stage1{"GetAsyncKeyState", "GetKeyState",
-                                                               "GetKeyboardState", "GetRawInputData",
+    static constexpr std::array<string_view, 5> capture_stage1{"GetAsyncKeyState", "GetRawInputData",
                                                                "ToUnicode",        "ToUnicodeEx",
                                                                "ToAscii"};
     const bool has_capture =

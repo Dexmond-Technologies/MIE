@@ -42,7 +42,7 @@ mie::pe::Image image_with_imports(const std::vector<std::pair<std::string, std::
 mie::ScoringTable load_table(const char* path) {
     std::ifstream in(path, std::ios::binary);
     REQUIRE(in.good());
-    const std::string text(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     mie::ScoringTable t;
     std::string error;
     const bool ok = mie::load_scoring_table(text, t, error);
@@ -74,7 +74,7 @@ void score_imports(mie::Scorer& scorer, const mie::pe::ImportAnalysis& imports) 
 
 TEST_CASE("D-2 import precision: legitimate Inno Setup uninstaller stays LOW while parity keeps reference", "[pe][d2]") {
     const mie::pe::Image uninstaller = image_with_imports({
-        {"user32.dll", {"SetWindowsHookExW", "GetForegroundWindow", "MessageBoxW"}},
+        {"user32.dll", {"SetWindowsHookExW", "GetForegroundWindow", "GetKeyState", "GetKeyboardState", "MessageBoxW"}},
         {"kernel32.dll", {"LoadLibraryW", "GetProcAddress", "VirtualAlloc", "VirtualProtect", "CreateProcessW"}},
         {"advapi32.dll", {"RegSetValueExW", "OpenProcessToken", "AdjustTokenPrivileges", "LookupPrivilegeValueW"}},
         {"shell32.dll", {"ShellExecuteW"}},
@@ -134,7 +134,7 @@ TEST_CASE("D-2 import precision: suspicious unsigned installer with corroboratin
 TEST_CASE("D-2 import precision: real keylogger and process injector still trigger major api_chain (35 MEDIUM)", "[pe][d2]") {
     const mie::ScoringTable s1_tbl = load_table(MIE_STAGE1_TABLE_FILE);
 
-    for (const std::string& key_api : {"GetAsyncKeyState", "GetKeyState", "GetKeyboardState", "GetRawInputData", "ToUnicode"}) {
+    for (const char* key_api : {"GetAsyncKeyState", "GetRawInputData", "ToUnicode", "ToUnicodeEx", "ToAscii"}) {
         const mie::pe::Image keylogger = image_with_imports({
             {"user32.dll", {"SetWindowsHookExW", key_api}},
         });
