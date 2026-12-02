@@ -137,10 +137,27 @@ def run_cap_cases(mie_exe: Path, probe_exe: Path | None, repo: Path, roots_sha25
             print(f"P-11a {name}: worker cap {got}, baseline {want}; worker_run_ms {measured.get('worker_run_ms')}, "
                   f"total_ms {measured.get('total_ms')}, peak_memory_bytes {measured.get('peak_memory_bytes')}",
                   flush=True)
+            # Diagnostic only (no verdict changes): MIE's verdict, score and findings for this signed program.
+            result = worker[name].get("result") if isinstance(worker[name].get("result"), dict) else {}
+            print(f"P-11a {name}: verdict {result.get('verdict')!r} score {result.get('score')} findings "
+                  + json.dumps([[f.get("category"), f.get("weight"), f.get("description")]
+                                for f in result.get("findings", [])]), flush=True)
             if got:
                 capped_names.append(name)
             if want is None or got != want:
                 differ.append(name)
+        # Diagnostic only: how many of these signed system programs MIE puts at MEDIUM or above (score 30 or
+        # MALICIOUS, the own-files line's test), and the findings those files carry, counted by category.
+        high = {n: line["result"] for n, line in worker.items()
+                if isinstance(line.get("result"), dict)
+                and (str(line["result"].get("verdict") or "").startswith("MALICIOUS")
+                     or (line["result"].get("score") or 0) >= 30)}
+        causes: dict[str, int] = {}
+        for result in high.values():
+            for category in sorted({f.get("category") for f in result.get("findings", [])}):
+                causes[category] = causes.get(category, 0) + 1
+        print(f"P-11a summary: {len(worker)} signed programs scanned; {len(high)} at MEDIUM or above: "
+              f"{sorted(high)}; files per finding category among them: {dict(sorted(causes.items()))}", flush=True)
         if not signed or not baseline:
             out.append(("P-11a", "NOT RUN", f"signed programs found {len(signed)}, baseline answers {len(baseline)}"))
         elif not capped_names and not differ:

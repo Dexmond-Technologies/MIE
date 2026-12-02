@@ -8,8 +8,9 @@ MIE's own files at MEDIUM or above,
     MIE's strings match the reference's: strings_parity, 0 differences);
   - the YARA rules that match, each with its string identifiers, offsets and matched bytes (yara-python, with the
     shipped rule files of that install; MIE's own rule engine records rule names only);
+  - where each hit lies: inside an import-name entry of the import or delay-import table, or elsewhere (pefile);
   - for a PE file, MIE's own section evidence (mie-pe-analysis-probe, named by MIE_PE_ANALYSIS_PROBE): section
-    names, permissions and entropy, packer, high-entropy, W+X and UPX sections, imports and chains.
+    names, permissions and entropy, packer, high-entropy, W+X and UPX sections, its full import list and chains.
 Anything it cannot measure is printed as NOT MEASURED with the reason. If the diagnostic itself fails, it says so;
 the verdict stays the own-files line's.
 """
@@ -34,7 +35,50 @@ SHOWN = 8                    # hits shown per token class and per YARA string
 MAX_BYTES = 64 * 1024 * 1024
 PE_KEYS = ("section_names", "section_permissions", "section_entropy", "packer_sections", "high_entropy_sections",
            "wx_sections", "confirmed_upx_sections", "confirmed_upx_sections_without_rule", "overlay",
-           "overlay_entropy", "suspicious_imports", "api_chains", "minor_api_chains", "tls_callbacks", "warnings")
+           "overlay_entropy", "suspicious_imports", "api_chains", "minor_api_chains", "tls_callbacks", "warnings",
+           "imports", "scored_import_names")
+
+
+class ImportMap:
+    """Where a hit lies: inside one import's name in the import or delay-import table ("import-name entry
+    DLL!Name") or "elsewhere". By pefile (explanation, not MIE's own evidence); `note` says what was read."""
+
+    def __init__(self, data: bytes) -> None:
+        self.spans: list[tuple[int, int, str]] = []
+        self.note = ""
+        if not data.startswith(b"MZ"):
+            self.note = "imports map: not a PE file"
+            return
+        try:
+            import pefile  # noqa: PLC0415 - optional, test-only
+        except ImportError:
+            self.note = "imports map: NOT MEASURED: pefile is not installed in this job"
+            return
+        try:
+            pe = pefile.PE(data=data, fast_load=True)
+            pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                                                   pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]])
+            for attribute in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT"):
+                for entry in getattr(pe, attribute, None) or []:
+                    dll = entry.dll.decode("ascii", "replace") if entry.dll else "?"
+                    for imp in entry.imports:
+                        offset = getattr(imp, "name_offset", None)
+                        if imp.name and offset is not None:
+                            name = imp.name.decode("ascii", "replace")
+                            self.spans.append((offset, offset + len(imp.name), f"{dll}!{name}"))
+            self.note = (f"imports map: pefile {getattr(pefile, '__version__', '?')}, {len(self.spans)} named imports "
+                         f"(import and delay-import tables), by each name's file offset")
+        except Exception as e:  # noqa: BLE001 - a diagnostic reports what it could not do
+            self.spans = []
+            self.note = f"imports map: NOT MEASURED: pefile could not read the imports ({e!r})"
+
+    def where(self, offset: int) -> str:
+        if not self.note.startswith("imports map: pefile"):
+            return ""
+        for start, end, name in self.spans:
+            if start <= offset < end:
+                return f" [import-name entry {name}]"
+        return " [elsewhere]"
 
 
 def too_high(line: dict) -> bool:
@@ -53,34 +97,40 @@ def reference_patterns() -> dict:
     return {key: module.StringExtractor.PATTERNS[key] for key in TOKEN_KEYS}
 
 
-def token_hits(data: bytes, pattern: re.Pattern) -> list[str]:
+def token_hits(data: bytes, pattern: re.Pattern, imports: ImportMap) -> list[tuple[str, bool]]:
+    """Each hit as (text, lies in an import-name entry)."""
     hits = []
     for run_re, encoding, width in ((ASCII_RUN, "ascii", 1), (UTF16_RUN, "utf-16le", 2)):
         for run in run_re.finditer(data):
             text = run.group().decode(encoding, errors="ignore")
             for m in pattern.finditer(text):
+                offset = run.start() + m.start() * width
                 context = text[max(0, m.start() - 24):m.end() + 24]
-                hits.append(f"{encoding} offset {run.start() + m.start() * width}: {m.group()!r} in {context!r}")
+                where = imports.where(offset)
+                hits.append((f"{encoding} offset {offset}: {m.group()!r} in {context!r}{where}",
+                             where.startswith(" [import-name")))
     return hits
 
 
-def tokens_section(data: bytes) -> list[str]:
+def tokens_section(data: bytes, imports: ImportMap) -> list[str]:
     try:
         patterns = reference_patterns()
     except Exception as e:  # noqa: BLE001 - a diagnostic reports what it could not do
         return [f"tokens: NOT MEASURED: the reference's patterns could not be loaded ({e!r})"]
     out = []
     for key, pattern in patterns.items():
-        hits = token_hits(data, pattern)
+        hits = token_hits(data, pattern, imports)
         if hits:
-            out.append(f"tokens {key}: {len(hits)} hit(s); first {min(len(hits), SHOWN)}:")
-            out.extend(f"    {h}" for h in hits[:SHOWN])
+            in_imports = sum(1 for _, inside in hits if inside)
+            out.append(f"tokens {key}: {len(hits)} hit(s), {in_imports} in import-name entries; "
+                       f"first {min(len(hits), SHOWN)}:")
+            out.extend(f"    {text}" for text, _ in hits[:SHOWN])
         else:
             out.append(f"tokens {key}: none")
     return out
 
 
-def yara_section(data: bytes, rules_dir: Path | None) -> list[str]:
+def yara_section(data: bytes, rules_dir: Path | None, imports: ImportMap) -> list[str]:
     try:
         import yara  # noqa: PLC0415 - optional, test-only
     except ImportError:
@@ -99,7 +149,8 @@ def yara_section(data: bytes, rules_dir: Path | None) -> list[str]:
     for match in matches:
         out.append(f"yara rule {match.namespace}:{match.rule} tags {list(match.tags)} meta {match.meta}")
         for s in match.strings:
-            shown = ", ".join(f"offset {i.offset} {bytes(i.matched_data[:40])!r}" for i in s.instances[:SHOWN])
+            shown = ", ".join(f"offset {i.offset} {bytes(i.matched_data[:40])!r}{imports.where(i.offset)}"
+                              for i in s.instances[:SHOWN])
             out.append(f"    string {s.identifier}: {len(s.instances)} hit(s): {shown}")
     return out
 
@@ -147,7 +198,10 @@ def explain(scan_lines: list[dict], own_root: Path) -> str:
             except OSError as e:
                 out.append(f"  NOT MEASURED: the file could not be read ({e!r})")
                 continue
-            for section in (tokens_section(data), yara_section(data, rules_dir), pe_section(path, data)):
+            imports = ImportMap(data)
+            out.append(f"  {imports.note}")
+            for section in (tokens_section(data, imports), yara_section(data, rules_dir, imports),
+                            pe_section(path, data)):
                 out.extend(f"  {x}" for x in section)
         return "\n".join(out)
     except Exception:  # noqa: BLE001 - the diagnostic must never change the verdict
