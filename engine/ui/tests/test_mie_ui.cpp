@@ -991,7 +991,7 @@ void MieUiAcceptanceTests::test_T11_dynamic_qt_linking() {
                 QStringLiteral("-requires"), QStringLiteral("Microsoft.VisualStudio.Component.VC.Tools.x86.x64"),
                 QStringLiteral("-find"), QStringLiteral("VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe")
             });
-            QVERIFY2(loc.waitForFinished(10000), "vswhere failed to locate dumpbin.exe");
+            QVERIFY2(loc.waitForFinished(60000), "vswhere failed to locate dumpbin.exe");
             const QStringList lines =
                 QString::fromUtf8(loc.readAllStandardOutput()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
             QVERIFY2(!lines.isEmpty(), "dumpbin.exe not found via vswhere");
