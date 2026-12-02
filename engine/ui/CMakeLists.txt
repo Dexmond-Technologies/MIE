@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 option(MIE_UI_BUILD_TESTS "Build the Qt Test acceptance suite and test helpers" ON)
 option(MIE_UI_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
@@ -56,6 +57,7 @@ target_link_libraries(mie_ui_channel PUBLIC nlohmann_json::nlohmann_json)
 
 # ---- UI core library (shared between mie-ui and mie_ui_tests) ----------------------
 add_library(mie_ui_lib STATIC
+  assets/resources.qrc
   src/arctic_theme.hpp
   src/arctic_theme.cpp
   src/arctic_widgets.hpp
@@ -80,6 +82,9 @@ target_link_libraries(mie_ui_lib PUBLIC
 
 # ---- Window and tray program: mie-ui -----------------------------------------------
 add_executable(mie-ui src/main.cpp)
+if(WIN32)
+  target_sources(mie-ui PRIVATE assets/mie_ui.rc)
+endif()
 target_link_libraries(mie-ui PRIVATE mie_ui_lib Qt6::Core Qt6::Gui Qt6::Widgets)
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set_target_properties(mie-ui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

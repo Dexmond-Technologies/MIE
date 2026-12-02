@@ -1,22 +1,29 @@
-// White Arctic / Neon Cyan visual theme and geometric Dexmond mark for mie-ui.
+// Arctic Intelligence V1.0 theme, original Dexmond favicon loader, and technical iconography.
 #pragma once
 
 #include <QIcon>
+#include <QImage>
 #include <QPixmap>
 #include <QString>
 
 namespace mie::ui {
 
-// Crisp high-DPI geometric Dexmond emblem painted in deep navy with neon cyan accent.
+// Loads the original embedded Dexmond favicon (:/assets/favicon.jpeg) without alteration.
+QImage load_original_dexmond_favicon();
+
+// Returns a high-DPI scaled pixmap of the original Dexmond favicon.
 QPixmap make_dexmond_logo_pixmap(int size);
 
-// Window and system tray icon built from the geometric Dexmond mark.
+// Multi-resolution application and tray icon built strictly from the original Dexmond favicon.
 QIcon make_program_icon();
 
-// Crisp geometric file-inspection drop reticle icon in neon cyan and navy.
+// Crisp minimal technical reticle icon for the compact file-inspection drop zone.
 QPixmap make_drop_reticle_pixmap(int size);
 
-// Complete White Arctic Qt stylesheet (pure white background, light arctic surfaces, neon cyan edges).
+// Crisp minimal technical inspection badge for the empty results state.
+QPixmap make_idle_reticle_pixmap(int size);
+
+// Application-wide Arctic Intelligence V1.0 Qt stylesheet.
 QString arctic_stylesheet();
 
 }  // namespace mie::ui

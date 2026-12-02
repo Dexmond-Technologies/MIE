@@ -12,17 +12,37 @@ const char* const kSettingsApp = "Dexmond MIE";
 const char* const kCliUsage = "usage: mie-ui [--endpoint NAME]";
 
 const char* const kHeaderBrand = "DEXMOND MIE";
-const char* const kHeaderVersionDefault = "v0.0.1";
+const char* const kHeaderSubtitle = "Malware Inspection Engine";
+const char* const kHeaderVersionDefault = "V1.0";
 const char* const kHeaderEngineOffline = "Engine: offline";
-const char* const kHeroTitle = "MALWARE INSPECTION ENGINE";
-const char* const kHeroSubtitle = "Inspect files. Detect indicators. Review before you run.";
-const char* const kDropPrimary = "Drop files here to inspect";
-const char* const kDropSecondary = "Or select files from your computer";
-const char* const kScanPathPlaceholder = "Select or drop a file path to inspect...";
+const char* const kPanelInspectionTitle = "FILE INSPECTION WORKSPACE";
+const char* const kPanelResultsTitle = "INSPECTION RESULTS";
+const char* const kPanelActivityTitle = "SESSION ACTIVITY";
+const char* const kPanelSystemTitle = "ENGINE & SYSTEM STATUS";
+const char* const kPanelQuarantineTitle = "QUARANTINE";
+const char* const kPanelTrustedTitle = "TRUSTED FILES";
+const char* const kPanelAboutTitle = "ABOUT & LIMITS";
+const char* const kDropPrimary = "Drop a file here to inspect";
+const char* const kDropSecondary = "Or click to browse local files (path sent to service without opening)";
+const char* const kScanPathPlaceholder = "Select or drop a local file path to inspect...";
+const char* const kScanClearButton = "CLEAR";
 const char* const kScanProgressStage = "Inspecting file in isolated worker...";
+const char* const kScanSelectedFilePrefix = "Selected: ";
+const char* const kScanSelectedTypePrefix = "Type: ";
+const char* const kScanSelectedSizePending = "Size: pending scan";
+const char* const kScanEmptyTitle = "Ready for file inspection";
+const char* const kScanEmptySubtitle =
+    "Drop a file or choose a path above to inspect indicators, hashes, and rule matches.";
 const char* const kScanLocationPrefix = "Location: ";
 const char* const kScanSizePrefix = "Size: ";
+const char* const kScanDurationPrefix = "Duration: ";
 const char* const kScanTimestampPrefix = "Scanned at: ";
+const char* const kActivityEmpty = "No inspections recorded in this session yet.";
+const char* const kActivityColTime = "Time";
+const char* const kActivityColFile = "File";
+const char* const kActivityColVerdict = "Verdict";
+const char* const kActivityColScore = "Score";
+const char* const kActivityColDuration = "Duration";
 const char* const kTabState = "State";
 const char* const kTabScan = "Scan a file...";
 const char* const kTabQuarantine = "Quarantine";
@@ -41,6 +61,8 @@ const char* const kNotAvailableInBuild = "Not available in this build.";
 const char* const kButtonRefresh = "Refresh";
 const char* const kLabelServiceVersionPrefix = "Service version: ";
 const char* const kLabelEngineStatePrefix = "Engine state: ";
+const char* const kLabelLastRefreshPrefix = "Last refresh: ";
+const char* const kLabelLastRefreshNever = "Last refresh: --";
 const char* const kFolderWatchingOn = "Folder watching: on";
 const char* const kFolderWatchingOff = "Folder watching: off";
 const char* const kRulesOn = "Rules: ON";
@@ -75,7 +97,7 @@ const char* const kScanScorePrefix = "Score: ";
 const char* const kScanEngineVersionPrefix = "Engine version: ";
 const char* const kScanProfilePrefix = "Profile: ";
 const char* const kScanRulesStatePrefix = "Rule-set state: ";
-const char* const kScanFindingsHeading = "Findings:";
+const char* const kScanFindingsHeading = "Detection Indicators & Rule Matches";
 const char* const kScanNoFindings = "No findings in this result.";
 const char* const kFindingColCategory = "Category";
 const char* const kFindingColFamily = "Family";
@@ -85,7 +107,7 @@ const char* const kFindingColDescription = "Description";
 const char* const kFloorYes = "yes";
 const char* const kFloorNo = "no";
 
-const char* const kQuarantineRefreshButton = "Refresh quarantine list";
+const char* const kQuarantineRefreshButton = "Refresh";
 const char* const kQuarantineRestoreButton = "Restore selected";
 const char* const kQuarantineDeleteButton = "Delete selected";
 const char* const kQuarantineAddButton = "Move to quarantine...";
@@ -104,7 +126,7 @@ const char* const kQuarantineAddedPrefix = "Moved to quarantine: ";
 const char* const kQuarantineRestoredPrefix = "Restored to: ";
 const char* const kQuarantineDeleted = "Quarantined item deleted.";
 const char* const kQuarantineRefusedPrefix = "Quarantine action refused: ";
-const char* const kTrustedRefreshButton = "Refresh trusted list";
+const char* const kTrustedRefreshButton = "Refresh";
 
 const char* const kAboutHeading = "Dexmond MIE";
 const char* const kAboutAccountsSentence =
@@ -119,24 +141,43 @@ const char* const kAboutOpenLicencesButton = "Open licence texts";
 const char* const kLicenceNotInstalled = "licence texts not installed";
 const char* const kLicenceOpened = "Opened licence texts folder.";
 
-std::array<NamedText, 98> all_texts() {
+std::array<NamedText, 119> all_texts() {
     return {{
         {"kProductName", kProductName},
         {"kSettingsOrg", kSettingsOrg},
         {"kSettingsApp", kSettingsApp},
         {"kCliUsage", kCliUsage},
         {"kHeaderBrand", kHeaderBrand},
+        {"kHeaderSubtitle", kHeaderSubtitle},
         {"kHeaderVersionDefault", kHeaderVersionDefault},
         {"kHeaderEngineOffline", kHeaderEngineOffline},
-        {"kHeroTitle", kHeroTitle},
-        {"kHeroSubtitle", kHeroSubtitle},
+        {"kPanelInspectionTitle", kPanelInspectionTitle},
+        {"kPanelResultsTitle", kPanelResultsTitle},
+        {"kPanelActivityTitle", kPanelActivityTitle},
+        {"kPanelSystemTitle", kPanelSystemTitle},
+        {"kPanelQuarantineTitle", kPanelQuarantineTitle},
+        {"kPanelTrustedTitle", kPanelTrustedTitle},
+        {"kPanelAboutTitle", kPanelAboutTitle},
         {"kDropPrimary", kDropPrimary},
         {"kDropSecondary", kDropSecondary},
         {"kScanPathPlaceholder", kScanPathPlaceholder},
+        {"kScanClearButton", kScanClearButton},
         {"kScanProgressStage", kScanProgressStage},
+        {"kScanSelectedFilePrefix", kScanSelectedFilePrefix},
+        {"kScanSelectedTypePrefix", kScanSelectedTypePrefix},
+        {"kScanSelectedSizePending", kScanSelectedSizePending},
+        {"kScanEmptyTitle", kScanEmptyTitle},
+        {"kScanEmptySubtitle", kScanEmptySubtitle},
         {"kScanLocationPrefix", kScanLocationPrefix},
         {"kScanSizePrefix", kScanSizePrefix},
+        {"kScanDurationPrefix", kScanDurationPrefix},
         {"kScanTimestampPrefix", kScanTimestampPrefix},
+        {"kActivityEmpty", kActivityEmpty},
+        {"kActivityColTime", kActivityColTime},
+        {"kActivityColFile", kActivityColFile},
+        {"kActivityColVerdict", kActivityColVerdict},
+        {"kActivityColScore", kActivityColScore},
+        {"kActivityColDuration", kActivityColDuration},
         {"kTabState", kTabState},
         {"kTabScan", kTabScan},
         {"kTabQuarantine", kTabQuarantine},
@@ -151,6 +192,8 @@ std::array<NamedText, 98> all_texts() {
         {"kButtonRefresh", kButtonRefresh},
         {"kLabelServiceVersionPrefix", kLabelServiceVersionPrefix},
         {"kLabelEngineStatePrefix", kLabelEngineStatePrefix},
+        {"kLabelLastRefreshPrefix", kLabelLastRefreshPrefix},
+        {"kLabelLastRefreshNever", kLabelLastRefreshNever},
         {"kFolderWatchingOn", kFolderWatchingOn},
         {"kFolderWatchingOff", kFolderWatchingOff},
         {"kRulesOn", kRulesOn},

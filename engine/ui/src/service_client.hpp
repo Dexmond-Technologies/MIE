@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -52,6 +53,7 @@ enum class ScanReplyKind {
 struct ScanReply {
     ScanReplyKind kind = ScanReplyKind::ServiceNotRunning;
     mie::ScanResult result;
+    std::optional<double> duration_ms;
 };
 
 enum class ReservedOpReplyKind {

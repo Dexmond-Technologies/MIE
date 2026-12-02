@@ -37,6 +37,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "arctic_theme.hpp"
 #include "fake_service.hpp"
 #include "main_window.hpp"
 #include "mie/channel/transport.hpp"
@@ -222,7 +223,11 @@ void MieUiAcceptanceTests::test_T01_no_service() {
     TestEndpoint ep("t01_none");
     MainWindow w(base_window_options(ep.endpoint.name));
     w.show();
-    QVERIFY2(w.findChildren<QTabWidget*>().isEmpty(), "Single-window White Arctic UI must contain zero QTabWidget tabs");
+    QVERIFY2(w.findChildren<QTabWidget*>().isEmpty(), "Single-window Arctic Intelligence UI must contain zero QTabWidget tabs");
+    const QImage favicon = load_original_dexmond_favicon();
+    QVERIFY2(!favicon.isNull() && favicon.width() == 1000 && favicon.height() == 1000,
+             "Original embedded Dexmond favicon.jpeg must load cleanly");
+    QVERIFY2(!w.windowIcon().isNull(), "MainWindow window icon must be loaded from favicon.jpeg");
 
     QSignalSpy spy(&w, &MainWindow::statusApplied);
     w.refreshStatus();
@@ -574,8 +579,14 @@ void MieUiAcceptanceTests::test_T04_scan_result_states() {
         QVERIFY(w.scanScoreLabel()->isHidden());
     }
 
+    // 4. Session activity recorded all 3 genuine scans, and CLEAR resets workspace without fabricating results.
+    QCOMPARE(w.activityTable()->rowCount(), 3);
+    QTest::mouseClick(w.scanClearButton(), Qt::LeftButton);
+    QVERIFY(w.scanPathEdit()->text().isEmpty());
+    QVERIFY(w.scanResultBox()->isHidden());
+
     report_case("PASS", "T-4",
-                "scanned, not_fully_scanned and not_scanned rendered with producer info; not_fully_scanned and not_scanned never show clean");
+                "scanned, not_fully_scanned and not_scanned rendered with producer info; not_fully_scanned and not_scanned never show clean; session activity & clear verified");
 }
 
 void MieUiAcceptanceTests::test_T05_scan_sends_path_only_no_handle() {

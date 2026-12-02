@@ -495,6 +495,12 @@ ScanReply ServiceClient::executeScan(const std::string& path_utf8) {
         reply.kind = ScanReplyKind::BadServiceAnswer;
         return reply;
     }
+    if (measured_it != body.end()) {
+        const auto total_it = measured_it->find("total_ms");
+        if (total_it != measured_it->end() && total_it->is_number()) {
+            reply.duration_ms = total_it->get<double>();
+        }
+    }
     reply.kind = ScanReplyKind::Result;
     return reply;
 }

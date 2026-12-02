@@ -11,19 +11,38 @@ extern const char* const kSettingsOrg;
 extern const char* const kSettingsApp;
 extern const char* const kCliUsage;
 
-// Section headings & single-window chrome
+// Header & workstation chrome
 extern const char* const kHeaderBrand;
+extern const char* const kHeaderSubtitle;
 extern const char* const kHeaderVersionDefault;
 extern const char* const kHeaderEngineOffline;
-extern const char* const kHeroTitle;
-extern const char* const kHeroSubtitle;
+extern const char* const kPanelInspectionTitle;
+extern const char* const kPanelResultsTitle;
+extern const char* const kPanelActivityTitle;
+extern const char* const kPanelSystemTitle;
+extern const char* const kPanelQuarantineTitle;
+extern const char* const kPanelTrustedTitle;
+extern const char* const kPanelAboutTitle;
 extern const char* const kDropPrimary;
 extern const char* const kDropSecondary;
 extern const char* const kScanPathPlaceholder;
+extern const char* const kScanClearButton;
 extern const char* const kScanProgressStage;
+extern const char* const kScanSelectedFilePrefix;
+extern const char* const kScanSelectedTypePrefix;
+extern const char* const kScanSelectedSizePending;
+extern const char* const kScanEmptyTitle;
+extern const char* const kScanEmptySubtitle;
 extern const char* const kScanLocationPrefix;
 extern const char* const kScanSizePrefix;
+extern const char* const kScanDurationPrefix;
 extern const char* const kScanTimestampPrefix;
+extern const char* const kActivityEmpty;
+extern const char* const kActivityColTime;
+extern const char* const kActivityColFile;
+extern const char* const kActivityColVerdict;
+extern const char* const kActivityColScore;
+extern const char* const kActivityColDuration;
 extern const char* const kTabState;
 extern const char* const kTabScan;
 extern const char* const kTabQuarantine;
@@ -38,10 +57,12 @@ extern const char* const kBadServiceAnswer;
 extern const char* const kEngineAbsentNotice;
 extern const char* const kNotAvailableInBuild;
 
-// State page labels and values
+// State panel labels and values
 extern const char* const kButtonRefresh;
 extern const char* const kLabelServiceVersionPrefix;
 extern const char* const kLabelEngineStatePrefix;
+extern const char* const kLabelLastRefreshPrefix;
+extern const char* const kLabelLastRefreshNever;
 extern const char* const kFolderWatchingOn;
 extern const char* const kFolderWatchingOff;
 extern const char* const kRulesOn;
@@ -58,7 +79,7 @@ extern const char* const kTrayMenuOpen;
 extern const char* const kTrayMenuRefresh;
 extern const char* const kTrayMenuQuit;
 
-// Scan page
+// Scan panel
 extern const char* const kScanPathPrompt;
 extern const char* const kScanChooseButton;
 extern const char* const kScanDialogTitle;
@@ -87,7 +108,7 @@ extern const char* const kFindingColDescription;
 extern const char* const kFloorYes;
 extern const char* const kFloorNo;
 
-// Quarantine page
+// Quarantine panel
 extern const char* const kQuarantineRefreshButton;
 extern const char* const kQuarantineRestoreButton;
 extern const char* const kQuarantineDeleteButton;
@@ -108,10 +129,10 @@ extern const char* const kQuarantineRestoredPrefix;
 extern const char* const kQuarantineDeleted;
 extern const char* const kQuarantineRefusedPrefix;
 
-// Trusted files page
+// Trusted files panel
 extern const char* const kTrustedRefreshButton;
 
-// About and limits page
+// About and limits panel
 extern const char* const kAboutHeading;
 extern const char* const kAboutAccountsSentence;
 extern const char* const kAboutMalwareSentence;
@@ -127,6 +148,6 @@ struct NamedText {
 };
 
 // Every user-facing text constant for automated word auditing (T-8).
-std::array<NamedText, 98> all_texts();
+std::array<NamedText, 119> all_texts();
 
 }  // namespace mie::ui::strings

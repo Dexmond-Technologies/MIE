@@ -4,6 +4,7 @@
 
 #include <QApplication>
 
+#include "arctic_theme.hpp"
 #include "main_window.hpp"
 #include "ui_strings.hpp"
 
@@ -11,6 +12,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QString::fromUtf8(mie::ui::strings::kProductName));
     QApplication::setOrganizationName(QString::fromUtf8(mie::ui::strings::kSettingsOrg));
+    QApplication::setWindowIcon(mie::ui::make_program_icon());
     // Closing the window hides it when a tray icon exists and quits when none exists;
     // MainWindow::closeEvent controls that behaviour explicitly.
     QApplication::setQuitOnLastWindowClosed(false);
