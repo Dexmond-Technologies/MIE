@@ -257,11 +257,12 @@ void MieUiAcceptanceTests::test_T02_real_service() {
     TestEndpoint ep("t02_real");
     QTemporaryDir quar_dir;
     QVERIFY(quar_dir.isValid());
+    const QString quar_store = QDir::toNativeSeparators(quar_dir.filePath(QStringLiteral("store")));
     QProcess svc;
     svc.start(mie_service_bin_, {QStringLiteral("--endpoint"),
                                  QString::fromUtf8(ep.endpoint.name.c_str()),
                                  QStringLiteral("--quarantine"),
-                                 QDir::toNativeSeparators(quar_dir.path())});
+                                 quar_store});
     QVERIFY2(svc.waitForStarted(5000), "mie-service failed to start");
 
     const bool ready = wait_for_service_ready(ep.endpoint, svc);
