@@ -244,6 +244,17 @@ def build_deb(
     if with_ui and (opt_dir / "mie-ui").is_file():
         elf_binaries.append(opt_dir / "mie-ui")
     depends = compute_shlibs_depends(elf_binaries, work_dir, opt_dir / "lib")
+    if with_ui and (opt_dir / "mie-ui").is_file():
+        # Bundled libQt6Gui / libQt6XcbQpa / libQt6Core load these system libraries at runtime;
+        # declare them explicitly so `apt install ./dexmond-mie_*.deb` works on minimal Ubuntu/Debian.
+        ui_runtime_deps = (
+            "libgl1, libegl1, libdbus-1-3, libfontconfig1, libfreetype6, "
+            "libglib2.0-0t64 | libglib2.0-0, libxkbcommon0, libxkbcommon-x11-0, "
+            "libxcb1, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, "
+            "libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-shm0, "
+            "libxcb-sync1, libxcb-xfixes0, libxcb-xinerama0, libxcb-xkb1"
+        )
+        depends = f"{depends}, {ui_runtime_deps}"
 
     total_bytes = sum(
         p.stat().st_size
