@@ -266,7 +266,7 @@ def build_deb(
     deb_version = (
         f"{version}+git{short_sha}-1"
         if signed
-        else f"{version}+git{short_sha}~UNSIGNED-TEST-BUILD-1"
+        else f"{version}+git{short_sha}~UNSIGNED-1"
     )
     description = format_deb_description(wording, signed)
     control_text = (
@@ -362,7 +362,7 @@ def main() -> int:
     tar_stem = (
         f"dexmond-mie-{version}-{short_sha}-linux-x64"
         if signed
-        else f"dexmond-mie-{version}-{short_sha}-linux-x64-UNSIGNED-TEST-BUILD"
+        else f"dexmond-mie-{version}-{short_sha}-linux-x64-UNSIGNED"
     )
     tar_path = build_tar_gz(stage_dir, out_dir, tar_stem)
     deb_path = build_deb(
@@ -411,7 +411,7 @@ def main() -> int:
     else:
         skip_msg = (
             "SIGNING SKIPPED: MIE_LINUX_GPG_KEY_ID is empty; SHA256SUMS is unsigned "
-            "(UNSIGNED TEST BUILD)."
+            "(UNSIGNED)."
         )
         print(skip_msg, flush=True)
         log_lines.append(skip_msg)

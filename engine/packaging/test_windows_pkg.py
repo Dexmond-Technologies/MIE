@@ -740,7 +740,7 @@ def main() -> int:
         installer_path.is_file()
         and version in installer_path.name
         and short_sha in installer_path.name
-        and "UNSIGNED-TEST" in installer_path.name
+        and "UNSIGNED" in installer_path.name
         and actual_sha == pkg_meta["sha256"]
         and sha_txt.startswith(actual_sha)
     )
@@ -1029,8 +1029,8 @@ def main() -> int:
     ts_env = os.environ.get("MIE_WIN_CODESIGN_TIMESTAMP_URL", "").strip()
     skip_logged = "SIGNING SKIPPED:" in build_log_text
     first_page_has_banner = (
-        'MyWelcomeHeading "Welcome to Dexmond MIE Setup (UNSIGNED TEST BUILD)"' in wording_iss_text
-        and "UNSIGNED TEST BUILD" in wording_iss_text
+        'MyWelcomeHeading "Welcome to Dexmond MIE Setup (Unsigned)"' in wording_iss_text
+        and "UNSIGNED RELEASE" in wording_iss_text
     )
     # Check WinVerifyTrust / Authenticode status on installer .exe -> NotSigned
     ps_sig = subprocess.run(

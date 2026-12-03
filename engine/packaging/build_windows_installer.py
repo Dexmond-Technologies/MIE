@@ -190,11 +190,11 @@ def main() -> int:
                 sign_binary_if_configured(exe_path, cert, ts_url, log_lines)
     else:
         base_filename = (
-            f"Dexmond-MIE-Setup-{version}-{short_sha}-windows-x64-UNSIGNED-TEST-BUILD"
+            f"Dexmond-MIE-Setup-{version}-{short_sha}-windows-x64-UNSIGNED"
         )
         skip_msg = (
             "SIGNING SKIPPED: MIE_WIN_CODESIGN_CERT and MIE_WIN_CODESIGN_TIMESTAMP_URL "
-            "are empty; producing UNSIGNED TEST BUILD without signtool."
+            "are empty; producing UNSIGNED release installer without signtool."
         )
         print(skip_msg, flush=True)
         log_lines.append(skip_msg)

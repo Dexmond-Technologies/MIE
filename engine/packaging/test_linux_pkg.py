@@ -833,10 +833,10 @@ def main() -> int:
         and tar_path.is_file()
         and version in deb_path.name
         and short_sha in deb_path.name
-        and "UNSIGNED-TEST" in deb_path.name
+        and "UNSIGNED" in deb_path.name
         and version in tar_path.name
         and short_sha in tar_path.name
-        and "UNSIGNED-TEST" in tar_path.name
+        and "UNSIGNED" in tar_path.name
         and chk_sha.returncode == 0
     )
     record(
@@ -927,7 +927,7 @@ def main() -> int:
     build_log_text = Path(pkg_meta["log_file"]).read_text(encoding="utf-8")
     gpg_env = os.environ.get("MIE_LINUX_GPG_KEY_ID", "").strip()
     skip_logged = "SIGNING SKIPPED:" in build_log_text
-    desc_has_banner = "UNSIGNED TEST BUILD" in deb_desc
+    desc_has_banner = "UNSIGNED" in deb_desc
     pinned_trust: list[str] = []
     created_keys = find_created_keys_or_signatures(
         [stage_dir, deb_path.parent, Path("build-pkg/linux-work")], pinned_trust

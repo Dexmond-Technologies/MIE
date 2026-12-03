@@ -2,6 +2,6 @@
 
 namespace mie {
 
-inline constexpr const char* kEngineVersion = "0.0.1-week0";
+inline constexpr const char* kEngineVersion = "1.0.0";
 
 }  // namespace mie
