@@ -83,7 +83,7 @@ def test_trusted_publishers_from_config(tmp_path):
     cfg.write_text('{"publishers": ["A Corp", "B Ltd"]}')
     assert signature.trusted_publishers(str(cfg)) == ('A Corp', 'B Ltd')
     assert signature.trusted_publishers(str(tmp_path / 'missing.json')) == ('Microsoft Corporation',)
-    assert signature.trusted_publishers() == ('Microsoft Corporation',)   # shipped config
+    assert signature.trusted_publishers() == ('Microsoft Corporation', 'The Qt Company Oy')   # shipped config
 
 
 def test_valid_but_not_allowlisted_gets_no_cap(tmp_path, make_engine, monkeypatch):

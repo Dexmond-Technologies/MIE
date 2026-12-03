@@ -1,13 +1,15 @@
 # X12 v2: provisioning and review (security review, 2026-11-14)
 
 ## (1) Pinned root store: `authenticode_roots.pem` → commit it as `trust/authenticode_roots.pem`
-Set in signature.py: `PINNED_ROOTS_SHA256 = "59934744aa41b1432da5196f37e97bac269df7be62bb02d65b74d08d80b6d2c4"`
+Set in signature.py: `PINNED_ROOTS_SHA256 = "40c07c7ab0184abd9e41b20cc467eb095d1486112c3fa2c6073011475c06e340"`
 
 | root | sha256 fingerprint | valid | source |
 |---|---|---|---|
 | Microsoft Root Certificate Authority 2011 | 84:7D:F6:A7:84:97:94:3F:27:FC:72:EB:93:F9:A6:37:32:0A:02:B5:61:D0:A9:1B:09:E8:7A:78:07:ED:7C:61 | 2011–2036 | https://www.microsoft.com/pki/certs/MicRooCerAut2011_2011_03_22.crt |
 | Microsoft Root Certificate Authority 2010 | DF:54:5B:F9:19:A2:43:9C:36:98:3B:54:CD:FC:90:3D:FA:4F:37:D3:99:6D:8D:84:B4:C3:1E:EC:6F:3C:16:3E | 2010–2035 | https://www.microsoft.com/pki/certs/MicRooCerAut_2010-06-23.crt |
 | Microsoft Root Certificate Authority (2001) | 88:5D:E6:4C:34:0E:3E:A7:06:58:F0:1E:11:45:F9:57:FC:DA:27:AA:BE:EA:1A:B9:FA:A9:FD:B0:10:2D:40:77 | 2001–**2021 (expired)** | https://www.microsoft.com/pki/certs/MicrosoftRootCert.crt |
+| Entrust Root Certification Authority - G2 | 43:DF:57:74:B0:3E:7F:EF:5F:E4:0D:93:1A:7B:ED:F1:BB:2E:6B:42:73:8C:4E:6D:38:41:10:3D:3A:A7:F3:39 | 2009–2030 | Official Qt 6.8.3 Windows DLL PKCS#7 chain (`The Qt Company Oy`, owner A0g approved 2026-12-03) |
+| Entrust.net Certification Authority (2048) | 6D:C4:71:72:E0:1C:BC:B0:BF:62:58:0D:89:5F:E2:B8:AC:9A:D4:F8:73:80:1E:0C:10:B9:C8:37:D2:1E:B1:77 | 1999–2029 | RFC 3161 TSA root for official Qt 6.8.3 Windows DLL countersignatures (owner A0g approved 2026-12-03) |
 
 **How the roots were proven:**
 - Downloaded over HTTPS only (no redirect to HTTP), with the owner's OK.

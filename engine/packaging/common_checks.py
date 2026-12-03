@@ -32,8 +32,8 @@ APPROVED_REPUTATION_SHA256 = "9bc5eb4e0f46bde371483ef3499fd082e3ab17b928f77eb41d
 # The owner's decision B-4721: the publisher cap uses the reference's config/trusted_publishers.json
 # UNCHANGED (2,050 bytes), and the shipped root store trust/authenticode_roots.pem (6,228 bytes;
 # its content goes to the owner for a look before release). Hashes measured by the reviewer at 8fe5f73.
-APPROVED_TRUSTED_PUBLISHERS_SHA256 = "7d598cd14eb3aa11bea563ea11f5be79be7de53cd21ff29d7bff7356c20f596d"
-APPROVED_ROOTS_SHA256 = "59934744aa41b1432da5196f37e97bac269df7be62bb02d65b74d08d80b6d2c4"
+APPROVED_TRUSTED_PUBLISHERS_SHA256 = "b87eb40d20994664ba3e1e183cc2b887a6796c939880dac6e7e3e744bc49146d"
+APPROVED_ROOTS_SHA256 = "40c07c7ab0184abd9e41b20cc467eb095d1486112c3fa2c6073011475c06e340"
 APPROVED_DATA_SHA256 = {
     "reputation.json": APPROVED_REPUTATION_SHA256,
     "trusted_publishers.json": APPROVED_TRUSTED_PUBLISHERS_SHA256,

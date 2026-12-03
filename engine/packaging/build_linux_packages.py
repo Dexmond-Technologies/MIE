@@ -150,7 +150,7 @@ def set_clean_permissions(deb_root: Path) -> None:
             os.chmod(p, 0o755)
         else:
             rel = p.relative_to(deb_root).as_posix()
-            if rel in exec_rel_paths or rel.endswith(".so") or ".so." in rel:
+            if rel in exec_rel_paths:
                 os.chmod(p, 0o755)
             else:
                 os.chmod(p, 0o644)

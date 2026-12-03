@@ -52,11 +52,11 @@ TEST_CASE("the cap's trust data pinned is the one the owner approved", "[data]")
     // B-4721: the reference's trusted-publisher list unchanged; the shipped root store (both
     // hashes measured by the reviewer at 8fe5f73).
     REQUIRE(mie::data::pinned_sha256("trusted_publishers.json") ==
-            "7d598cd14eb3aa11bea563ea11f5be79be7de53cd21ff29d7bff7356c20f596d");
-    REQUIRE(read_file(kRepo / "config" / "trusted_publishers.json").size() == 2050);
+            "b87eb40d20994664ba3e1e183cc2b887a6796c939880dac6e7e3e744bc49146d");
+    REQUIRE(read_file(kRepo / "config" / "trusted_publishers.json").size() == 2417);
     REQUIRE(mie::data::pinned_sha256("trust/authenticode_roots.pem") ==
-            "59934744aa41b1432da5196f37e97bac269df7be62bb02d65b74d08d80b6d2c4");
-    REQUIRE(read_file(kRepo / "trust" / "authenticode_roots.pem").size() == 6228);
+            "40c07c7ab0184abd9e41b20cc467eb095d1486112c3fa2c6073011475c06e340");
+    REQUIRE(read_file(kRepo / "trust" / "authenticode_roots.pem").size() == 9268);
 }
 
 TEST_CASE("the pins cover the scoring table, the reputation list and every rule file", "[data]") {

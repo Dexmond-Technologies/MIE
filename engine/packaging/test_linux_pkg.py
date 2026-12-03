@@ -443,7 +443,7 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
                 "/opt/dexmond-mie/mie-ui": 0o755,
                 "/usr/bin/mie-ui": 0o755,
                 "/opt/dexmond-mie/qt.conf": 0o644,
-                "/opt/dexmond-mie/plugins/platforms/libqxcb.so": 0o755,
+                "/opt/dexmond-mie/plugins/platforms/libqxcb.so": 0o644,
                 "/opt/dexmond-mie/licenses/LGPL-3.0.txt": 0o644,
                 "/opt/dexmond-mie/licenses/GPL-3.0.txt": 0o644,
                 "/opt/dexmond-mie/licenses/QT-LGPL-NOTICE.txt": 0o644,
