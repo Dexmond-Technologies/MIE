@@ -303,11 +303,10 @@ void MainWindow::buildUi() {
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
 
-    auto* canvas = new QWidget(scroll);
-    canvas->setObjectName(QStringLiteral("workspaceContent"));
+    auto* canvas = new ArcticGlassCanvas(scroll);
     auto* canvas_layout = new QVBoxLayout(canvas);
-    canvas_layout->setContentsMargins(12, 10, 12, 10);
-    canvas_layout->setSpacing(8);
+    canvas_layout->setContentsMargins(14, 12, 14, 12);
+    canvas_layout->setSpacing(10);
 
     // Full-width alert banner (shown ONLY when service is offline, held by another account, degraded, or absent)
     state_notice_label_ = make_plain_label(from_u8(strings::kCheckingService), canvas, true);
@@ -348,18 +347,17 @@ void MainWindow::buildUi() {
 }
 
 QWidget* MainWindow::buildHeader() {
-    auto* header = new QFrame(this);
-    header->setObjectName(QStringLiteral("arcticHeader"));
-    header->setFixedHeight(58);
+    auto* header = new NeonGlassHeader(this);
 
     auto* row = new QHBoxLayout(header);
-    row->setContentsMargins(16, 8, 16, 8);
-    row->setSpacing(11);
+    row->setContentsMargins(16, 8, 16, 10);
+    row->setSpacing(12);
 
-    // Original Dexmond favicon.jpeg (exact embedded image, never replaced)
+    // Original Dexmond favicon.jpeg inside a neon cyan glass medallion
     auto* logo = new QLabel(header);
-    logo->setPixmap(make_dexmond_logo_pixmap(34));
-    logo->setFixedSize(36, 36);
+    logo->setObjectName(QStringLiteral("headerLogoMedallion"));
+    logo->setPixmap(make_dexmond_logo_pixmap(32));
+    logo->setFixedSize(40, 40);
     logo->setAlignment(Qt::AlignCenter);
 
     auto* brand_col = new QVBoxLayout();
@@ -1044,6 +1042,9 @@ void MainWindow::appendSessionActivity(const QString& timestamp,
 }
 
 void MainWindow::setScanInProgress(bool active, const QString& path) {
+    if (drop_zone_ != nullptr) {
+        drop_zone_->setScanning(active);
+    }
     if (active) {
         scan_progress_file_label_->setText(sanitize_untrusted_text(path, 160));
         scan_progress_stage_label_->setText(from_u8(strings::kScanProgressStage));

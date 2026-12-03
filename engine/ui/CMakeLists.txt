@@ -62,6 +62,8 @@ add_library(mie_ui_lib STATIC
   src/arctic_theme.cpp
   src/arctic_widgets.hpp
   src/arctic_widgets.cpp
+  src/splash_screen.hpp
+  src/splash_screen.cpp
   src/ui_strings.hpp
   src/ui_strings.cpp
   src/text_sanitize.hpp
