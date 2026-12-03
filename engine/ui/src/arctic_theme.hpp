@@ -11,6 +11,9 @@ namespace mie::ui {
 // Loads the original embedded Dexmond favicon (:/assets/favicon.jpeg) without alteration.
 QImage load_original_dexmond_favicon();
 
+// Loads the embedded Dexmond MIE Neon Cyan Cyber Core splash artwork (:/assets/mie_splash.png).
+QImage load_splash_artwork();
+
 // Returns a high-DPI scaled pixmap of the original Dexmond favicon.
 QPixmap make_dexmond_logo_pixmap(int size);
 

@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/assets">
         <file>favicon.jpeg</file>
+        <file>mie_splash.png</file>
     </qresource>
 </RCC>
