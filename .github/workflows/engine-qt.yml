@@ -1,0 +1,280 @@
+# MIE stage 1 Qt 6 window and tray (mie-ui), built and tested on GitHub runners only.
+# - build-test: Ubuntu (GCC) and Windows (MSVC): pinned Qt 6.8.3 dynamic libraries (Core, Gui,
+#   Widgets), pinned vcpkg commit (nlohmann-json), warnings as errors, headless Qt Test
+#   acceptance suite T-1 through T-14 (QT_QPA_PLATFORM=offscreen). T-2 and T-9 run against the
+#   engine's real mie-service, built and staged as a release is by engine/packaging/stage.py.
+# - sanitize: Ubuntu, Debug + AddressSanitizer + UndefinedBehaviorSanitizer, same acceptance suite.
+# Only actions/checkout, actions/setup-python and actions/cache are used, pinned identically to engine.yml.
+# No release, no tag, no installer, no artefact is published by this workflow.
+# No EICAR file and no malware is used here.
+name: engine-qt
+
+on:
+  push:
+    branches: [cpp/stage1-qt, cpp/stage1]
+    # Everything this workflow builds, stages or tests against: the whole engine (stage.py builds
+    # and stages it for T-2 and T-9), and the repository files outside engine/ that the engine's
+    # configure reads through MIE_REPO_ROOT: the pinned data (engine/CMakeLists.txt mie_pin_data:
+    # data/, config/, trust/) and the top-level rule folder it checks against the shipped rules.
+    paths:
+      - "engine/**"
+      - "data/**"
+      - "config/**"
+      - "trust/**"
+      - "rules/**"
+      - ".github/workflows/engine-qt.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same vcpkg release tag 2026.10.16 commit as .github/workflows/engine.yml.
+  VCPKG_COMMIT: 9eec002df1cd109f8f104cd966a763daf9751489
+  VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+  VCPKG_DISABLE_METRICS: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  QT_VERSION: "6.8.3"
+  AQT_VERSION: "3.3.0"
+  QT_QPA_PLATFORM: "offscreen"
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # 60: the engine is now built too (stage.py, rules feature); its first build fills the vcpkg cache
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install system OpenGL and XKB/font runtime libraries (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+      - name: Cache pinned Qt 6.8.3 dynamic SDK
+        id: qt-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .qt
+          key: qt-${{ runner.os }}-${{ env.QT_VERSION }}-aqt-${{ env.AQT_VERSION }}
+      - name: Install pinned Qt 6.8.3 from official Qt repository (Ubuntu)
+        if: runner.os == 'Linux' && steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          python -m pip install "aqtinstall==${AQT_VERSION}"
+          if ! python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu -O "$GITHUB_WORKSPACE/.qt"; then
+            rm -rf "$GITHUB_WORKSPACE/.qt"
+            printf '#!/bin/sh\n7z "$@"\nrc=$?\nif [ "$rc" -eq 2 ]; then exit 0; fi\nexit "$rc"\n' > /tmp/aqt-7z
+            chmod +x /tmp/aqt-7z
+            python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu --external /tmp/aqt-7z -O "$GITHUB_WORKSPACE/.qt"
+          fi
+          for so6 in "$GITHUB_WORKSPACE/.qt/${QT_VERSION}/gcc_64/lib"/libQt6*.so.6; do
+            so="${so6%.6}"
+            if [ ! -e "$so" ]; then
+              ln -s "$(basename "$so6")" "$so"
+            fi
+          done
+      - name: Install pinned Qt 6.8.3 from official Qt repository (Windows)
+        if: runner.os == 'Windows' && steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install "aqtinstall==$env:AQT_VERSION"
+          python -m aqt install-qt windows desktop "$env:QT_VERSION" win64_msvc2022_64 --external 7z -O "$env:GITHUB_WORKSPACE/.qt"
+      - name: Configure Qt environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_OS -eq 'Windows') {
+            $qtDir = "$env:GITHUB_WORKSPACE/.qt/$env:QT_VERSION/msvc2022_64"
+            "$qtDir/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          } else {
+            $qtDir = "$env:GITHUB_WORKSPACE/.qt/$env:QT_VERSION/gcc_64"
+            "LD_LIBRARY_PATH=$qtDir/lib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          if (-not (Test-Path "$qtDir/lib/cmake/Qt6/Qt6Config.cmake")) {
+            Write-Error "Qt6Config.cmake not found under $qtDir"
+            exit 1
+          }
+          Write-Host "Pinned Qt $env:QT_VERSION located at $qtDir"
+          "QT_DIR=$qtDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "QT_PLUGIN_PATH=$qtDir/plugins" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Fetch vcpkg at the pinned commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git init --quiet .vcpkg
+          git -C .vcpkg remote add origin https://github.com/microsoft/vcpkg
+          git -C .vcpkg fetch --quiet --depth 1 origin $env:VCPKG_COMMIT
+          git -C .vcpkg checkout --quiet FETCH_HEAD
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $head = git -C .vcpkg rev-parse HEAD
+          if ($head -ne $env:VCPKG_COMMIT) { Write-Host "vcpkg is at $head, expected $env:VCPKG_COMMIT"; exit 1 }
+          Write-Host "vcpkg at $head"
+      - name: Bootstrap vcpkg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # HTTP 618 from the release-asset host of GitHub, a status curl --retry does not retry, failed four runs: up to 3 tries, 60 s apart; each try runs the unchanged bootstrap with its own check
+          foreach ($try in 1..3) {
+            .\.vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 3) { exit 1 }
+            Start-Sleep -Seconds 60
+          }
+      - name: Bootstrap vcpkg (Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          # HTTP 618 from the release-asset host of GitHub, a status curl --retry does not retry, failed four runs: up to 3 tries, 60 s apart; each try runs the unchanged bootstrap with its own check
+          for try in 1 2 3; do ./.vcpkg/bootstrap-vcpkg.sh -disableMetrics && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ runner.os }}-ui-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/ui/vcpkg.json', 'engine/vcpkg.json') }}
+      # T-2 and T-9 start the engine's REAL mie-service. Since S4 it scans through confined workers,
+      # so it is built as a release is (stage.py: MIE_WITH_RULES=ON) and started from the staged
+      # tree, with mie-worker and data/ next to it, exactly as stage.py lays them out.
+      - name: Stage the engine's real mie-service, mie-worker and data (stage.py), for T-2 and T-9
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python engine/packaging/stage.py --build-dir build-engine --stage-dir build-engine-stage --manifest build-engine-stage.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:RUNNER_OS -eq 'Windows') {
+            # The worker's AppContainer (ALL APPLICATION PACKAGES, S-1-15-2-1) must be able to read the
+            # program folder; the installer does this for the product (P-10), service_smoke.py for its tree.
+            icacls build-engine-stage /grant '*S-1-15-2-1:(OI)(CI)(RX)'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $svc = "$env:GITHUB_WORKSPACE/build-engine-stage/mie-service.exe"
+          } else {
+            $svc = "$env:GITHUB_WORKSPACE/build-engine-stage/mie-service"
+          }
+          if (-not (Test-Path $svc)) { Write-Error "no staged mie-service at $svc"; exit 1 }
+          "MIE_UI_SERVICE_BIN=$svc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-ChildItem build-engine-stage, build-engine-stage/data | Select-Object -ExpandProperty FullName
+      - name: Configure
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S engine/ui -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE/.vcpkg/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$env:QT_DIR" "-DQt6_DIR=$env:QT_DIR/lib/cmake/Qt6" "-DMIE_UI_SERVICE_BIN=$env:MIE_UI_SERVICE_BIN"
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release --parallel 4
+      - name: Acceptance tests (Qt Test, offscreen)
+        shell: pwsh
+        run: ctest --test-dir build -C Release --verbose --output-on-failure --timeout 180
+      - name: Qt Test's own output (FAIL!, Loc, Totals)
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path build/mie_ui_tests.txt) { Get-Content build/mie_ui_tests.txt } else { Write-Host "no build/mie_ui_tests.txt" }
+
+  sanitize:
+    runs-on: ubuntu-latest
+    # 60: the engine is now built too (stage.py, rules feature); its first build fills the vcpkg cache
+    timeout-minutes: 60
+    env:
+      ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
+      UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+      LSAN_OPTIONS: "suppressions=${{ github.workspace }}/engine/ui/tests/lsan.supp"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install system OpenGL and XKB/font runtime libraries (Ubuntu)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+      - name: Cache pinned Qt 6.8.3 dynamic SDK
+        id: qt-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .qt
+          key: qt-${{ runner.os }}-${{ env.QT_VERSION }}-aqt-${{ env.AQT_VERSION }}
+      - name: Install pinned Qt 6.8.3 from official Qt repository (Ubuntu)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          python -m pip install "aqtinstall==${AQT_VERSION}"
+          if ! python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu -O "$GITHUB_WORKSPACE/.qt"; then
+            rm -rf "$GITHUB_WORKSPACE/.qt"
+            printf '#!/bin/sh\n7z "$@"\nrc=$?\nif [ "$rc" -eq 2 ]; then exit 0; fi\nexit "$rc"\n' > /tmp/aqt-7z
+            chmod +x /tmp/aqt-7z
+            python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu --external /tmp/aqt-7z -O "$GITHUB_WORKSPACE/.qt"
+          fi
+          for so6 in "$GITHUB_WORKSPACE/.qt/${QT_VERSION}/gcc_64/lib"/libQt6*.so.6; do
+            so="${so6%.6}"
+            if [ ! -e "$so" ]; then
+              ln -s "$(basename "$so6")" "$so"
+            fi
+          done
+      - name: Fetch and bootstrap vcpkg at the pinned commit
+        run: |
+          set -eu
+          git init --quiet .vcpkg
+          git -C .vcpkg remote add origin https://github.com/microsoft/vcpkg
+          git -C .vcpkg fetch --quiet --depth 1 origin "$VCPKG_COMMIT"
+          git -C .vcpkg checkout --quiet FETCH_HEAD
+          test "$(git -C .vcpkg rev-parse HEAD)" = "$VCPKG_COMMIT"
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          # HTTP 618 from the release-asset host of GitHub, a status curl --retry does not retry, failed four runs: up to 3 tries, 60 s apart; each try runs the unchanged bootstrap with its own check
+          for try in 1 2 3; do ./.vcpkg/bootstrap-vcpkg.sh -disableMetrics && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ runner.os }}-ui-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/ui/vcpkg.json', 'engine/vcpkg.json') }}
+      # T-2 and T-9 start the engine's REAL mie-service (see build-test). The engine is built as a
+      # release is, without sanitizers; the window and its tests are the code under ASan + UBSan here.
+      - name: Stage the engine's real mie-service, mie-worker and data (stage.py), for T-2 and T-9
+        run: |
+          set -eu
+          python engine/packaging/stage.py --build-dir build-engine --stage-dir build-engine-stage --manifest build-engine-stage.json
+          test -x "$GITHUB_WORKSPACE/build-engine-stage/mie-service"
+          echo "MIE_UI_SERVICE_BIN=$GITHUB_WORKSPACE/build-engine-stage/mie-service" >> "$GITHUB_ENV"
+          ls -l build-engine-stage build-engine-stage/data
+      - name: Configure (AddressSanitizer + UndefinedBehaviorSanitizer)
+        run: |
+          set -eu
+          QT_DIR="$GITHUB_WORKSPACE/.qt/$QT_VERSION/gcc_64"
+          test -f "$QT_DIR/lib/cmake/Qt6/Qt6Config.cmake"
+          cmake -S engine/ui -B build -DCMAKE_BUILD_TYPE=Debug -DMIE_UI_SANITIZE=ON \
+            "-DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/.vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            "-DCMAKE_PREFIX_PATH=$QT_DIR" "-DQt6_DIR=$QT_DIR/lib/cmake/Qt6" \
+            "-DMIE_UI_SERVICE_BIN=$MIE_UI_SERVICE_BIN"
+      - name: Build
+        run: cmake --build build --parallel 4
+      - name: Acceptance tests under ASan + UBSan
+        run: |
+          set -eu
+          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/.qt/$QT_VERSION/gcc_64/lib"
+          export QT_PLUGIN_PATH="$GITHUB_WORKSPACE/.qt/$QT_VERSION/gcc_64/plugins"
+          ctest --test-dir build --verbose --output-on-failure --timeout 300
+      - name: Qt Test's own output (FAIL!, Loc, Totals)
+        if: always()
+        run: |
+          if [ -f build/mie_ui_tests.txt ]; then cat build/mie_ui_tests.txt; else echo "no build/mie_ui_tests.txt"; fi

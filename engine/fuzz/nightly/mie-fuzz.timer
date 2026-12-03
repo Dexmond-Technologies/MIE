@@ -1,0 +1,15 @@
+# systemd USER unit: ~/.config/systemd/user/mie-fuzz.timer
+# Starts every night at 21:30 UTC: the build, one hour of fuzzing, then the parity part, which
+# stops cleanly at its deadline (02:30 UTC on the nightly host, set in a drop-in). Persistent: a
+# night missed while the node was off is run at the next start, and its record carries the real
+# date, so the gap stays visible.
+[Unit]
+Description=Nightly start of Dexmond MIE fuzzing
+
+[Timer]
+OnCalendar=*-*-* 21:30:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

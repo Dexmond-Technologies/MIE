@@ -10,7 +10,7 @@ from collections import deque
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .core import Engine
+from .core import Engine, needs_alert
 from .realtime import RealtimeScanner, ALERT_THRESHOLD
 from .quarantine import QuarantineManager
 from . import paths
@@ -108,6 +108,8 @@ def _on_realtime_result(results):
     score = results.get('score', 0)
     if score >= ALERT_THRESHOLD:
         _stats['threats'] += 1
+    # oversize partial scans are shown in the activity feed too (visible alert)
+    if needs_alert(results, ALERT_THRESHOLD):
         _activity.appendleft({
             'time': time.strftime('%H:%M:%S'),
             'filename': results.get('filename', '?'),
@@ -155,6 +157,8 @@ def status():
         'rules_dir': RULES_DIR,
         'yara_loaded': engine.yara_engine.rules is not None,
         'rules_count': engine.yara_engine.rules_count,
+        'yara_status': engine.yara_engine.status,
+        'yara_errors': engine.yara_engine.errors,
         'scans': _stats['scans'],
         'threats': _stats['threats'],
         'reputation': engine.reputation.counts,
@@ -260,8 +264,14 @@ def scan_path(payload: dict):
 @app.post('/api/scan/upload')
 async def scan_upload(file: UploadFile = File(...)):
     suffix = os.path.splitext(file.filename or '')[1]
+    # Stream the upload to disk in chunks: reading it whole would put a large
+    # file in memory before the engine's size limit can apply.
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(await file.read())
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            tmp.write(chunk)
         tmp_path = tmp.name
     try:
         results = engine.scan_file(tmp_path)
@@ -435,11 +445,13 @@ DASHBOARD_HTML = '''<!DOCTYPE html>
 </header>
 <main>
   <p style="text-align: center; color: var(--ink-soft); margin-bottom: 24px; font-size: 14px;">
-    MIE is a stress-free antimalware. You don't need to do anything as long as active monitoring and autoquarantine are turned on!
+    MIE is a second-opinion file scanner: it checks files with its own pattern rules and heuristics.
+    It has not been tested against real malware, so keep your regular security software turned on.
+    Folder monitoring checks new files in your Downloads, Desktop, Documents and Temp folders while MIE is running.
   </p>
   <div class="strip">
     <div class="tile">
-      <p class="eyebrow">Real-time protection</p>
+      <p class="eyebrow">Folder monitoring</p>
       <div class="protection">
         <div class="shield" id="shield">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -460,14 +472,14 @@ DASHBOARD_HTML = '''<!DOCTYPE html>
       </label>
     </div>
     <div class="tile stat-tile">
-      <p class="eyebrow">Threat definitions</p>
-      <b id="rules">&ndash;</b><span>YARA rule sets loaded</span>
+      <p class="eyebrow">Detection rules</p>
+      <b id="rules">&ndash;</b><span>YARA rule files loaded (built in, not updated online)</span>
       <span id="repLine" style="display:block;margin-top:6px">&ndash;</span>
     </div>
     <div class="tile stat-tile">
       <p class="eyebrow">This session</p>
       <b><span id="scans">0</span> / <span id="threats" style="color:var(--danger)">0</span></b>
-      <span>files scanned / threats found</span>
+      <span>files scanned / files flagged</span>
     </div>
   </div>
 
@@ -488,7 +500,7 @@ DASHBOARD_HTML = '''<!DOCTYPE html>
       <div class="card">
         <p class="eyebrow">Recent detections</p>
         <ul class="activity-list" id="activity"></ul>
-        <p class="empty-note" id="activityEmpty">No threats detected yet. Protection is watching your folders.</p>
+        <p class="empty-note" id="activityEmpty">Nothing flagged yet.</p>
       </div>
       <div class="card">
         <p class="eyebrow">Quarantine</p>
@@ -530,7 +542,7 @@ function renderProtection(p) {
     btn.className = 'danger-outline';
   } else {
     $('protState').textContent = 'Off';
-    $('protDetail').textContent = 'New files are not being checked. Turn protection back on.';
+    $('protDetail').textContent = 'New files are not being checked. Turn monitoring back on.';
     $('shield').classList.add('off');
     $('shieldPath').setAttribute('fill', '#b3372b');
     btn.textContent = 'Turn on';
@@ -546,8 +558,8 @@ function renderActivity(items) {
   ul.innerHTML = items.map((a) => {
     const cls = a.verdict.includes('MALICIOUS') ? 'danger' : 'warn';
     const action = a.quarantined
-      ? '<span class="chip clean">isolated</span>'
-      : '<button class="mini secondary" data-q="add" data-path="' + esc(a.path) + '">Isolate</button>';
+      ? '<span class="chip clean">quarantined</span>'
+      : '<button class="mini secondary" data-q="add" data-path="' + esc(a.path) + '">Quarantine</button>';
     return '<li><span class="t mono">' + esc(a.time) + '</span>' +
            '<span class="f">' + esc(a.filename) + '</span>' +
            '<span class="chip ' + cls + '">' + a.score + '</span>' + action + '</li>';
@@ -572,7 +584,12 @@ async function refresh() {
       (await afetch('/status')).json(),
       (await afetch('/api/quarantine')).json()]);
     $('ver').textContent = s.version;
-    $('rules').textContent = s.yara_loaded ? s.rules_count : 'off';
+    // F2: a visible YARA-OFF / DEGRADED state, never a silent "off"
+    const ys = s.yara_status || (s.yara_loaded ? 'ON' : 'YARA-OFF');
+    $('rules').textContent = ys === 'ON' ? s.rules_count
+      : (ys === 'DEGRADED' ? s.rules_count + ' (DEGRADED)' : 'YARA-OFF');
+    $('rules').style.color = ys === 'ON' ? '' : 'var(--danger)';
+    $('rules').title = (s.yara_errors || []).map((e) => e.file + ': ' + e.error).join(' | ');
     const rep = s.reputation || {malicious: 0, trusted: 0};
     $('repLine').textContent = rep.malicious + ' known-bad / ' + rep.trusted + ' trusted hashes';
     $('scans').textContent = s.scans;
@@ -594,7 +611,7 @@ document.addEventListener('click', async (e) => {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({path: btn.dataset.path})});
-      if (btn.id === 'reportQBtn') { btn.textContent = 'Isolated'; }
+      if (btn.id === 'reportQBtn') { btn.textContent = 'Quarantined'; }
     } else if (kind === 'restore') {
       await afetch('/api/quarantine/' + btn.dataset.id + '/restore', {method: 'POST'});
     } else if (kind === 'delete') {
@@ -702,7 +719,7 @@ function render(d) {
   if (arc) {
     html += '<div class="section"><p class="eyebrow">Archive contents</p>' +
       '<dl class="kv"><dt>Members</dt><dd>' + arc.members_scanned + ' scanned</dd>' +
-      '<dt>Threats</dt><dd>' + arc.threats.length + '</dd></dl>';
+      '<dt>Flagged members</dt><dd>' + arc.threats.length + '</dd></dl>';
     if (arc.threats.length) {
       html += '<table><tr><th>Member</th><th>Verdict</th><th style="text-align:right">Score</th></tr>';
       for (const t of arc.threats) {

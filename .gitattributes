@@ -1,0 +1,11 @@
+# The shipped Authenticode root store is pinned by SHA-256: never convert its line endings.
+trust/*.pem binary
+# The shipped data is pinned by SHA-256 when the programs are built (engine/CMakeLists.txt,
+# mie/data_pins.hpp): never convert its line endings either.
+data/*.json -text
+engine/data/*.json -text
+config/*.json -text
+rules/*.yar -text
+rules/*.yara -text
+engine/data/rules-stage1/*.yar -text
+engine/data/rules-stage1/*.yara -text

@@ -1,0 +1,21 @@
+{
+  "name": "mie-engine",
+  "version-string": "1.0.0",
+  "description": "Dexmond MIE stage 1 engine (C++). Dependency versions are fixed by the vcpkg commit pinned in .github/workflows/engine.yml.",
+  "dependencies": [
+    "openssl",
+    "nlohmann-json",
+    "catch2",
+    "zlib",
+    "bzip2",
+    "liblzma"
+  ],
+  "features": {
+    "rules": {
+      "description": "The rules engine: YARA 4.5.1 from engine/vcpkg-ports (overlay port).",
+      "dependencies": [
+        "yara"
+      ]
+    }
+  }
+}

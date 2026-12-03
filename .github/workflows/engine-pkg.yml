@@ -1,0 +1,351 @@
+# MIE stage 1 packaging and installer acceptance tests (Windows and Linux).
+# Builds unsigned test installers from the read-only engine/ sources and runs
+# acceptance tests P-1..P-9 (Windows) and L-1..L-8 (Ubuntu + Debian 13 container).
+# Nothing is published; artifacts are kept 7 days with UNSIGNED-TEST in their name.
+name: engine-pkg
+
+on:
+  push:
+    branches:
+      - cpp/stage1-pkg
+      - cpp/stage1
+    paths:
+      - "engine/**"
+      - ".github/workflows/engine-pkg.yml"
+  workflow_dispatch:
+    inputs:
+      with_ui:
+        description: "Include Qt 6 desktop window (mie-ui)"
+        type: boolean
+        default: true
+      no_cache:
+        description: "Release build with zero restored caches (MV-4)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same pinned vcpkg commit as .github/workflows/engine.yml (tag 2026.10.16)
+  VCPKG_COMMIT: 9eec002df1cd109f8f104cd966a763daf9751489
+  VCPKG_DISABLE_METRICS: "1"
+  QT_VERSION: "6.8.3"
+  AQT_VERSION: "3.3.0"
+  WITH_UI: ${{ (github.event_name == 'workflow_dispatch' && inputs.with_ui == false) && 'OFF' || 'ON' }}
+  # Signing placeholders (empty for unsigned test builds; set by owner later)
+  MIE_WIN_CODESIGN_CERT: ""
+  MIE_WIN_CODESIGN_TIMESTAMP_URL: ""
+  MIE_LINUX_GPG_KEY_ID: ""
+
+jobs:
+  windows-pkg:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+      INNO_VERSION: "6.4.3"
+      INNO_URL: "https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe"
+      INNO_SHA256: "f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Fetch and bootstrap vcpkg at the pinned commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git init --quiet .vcpkg
+          git -C .vcpkg remote add origin https://github.com/microsoft/vcpkg
+          git -C .vcpkg fetch --quiet --depth 1 origin $env:VCPKG_COMMIT
+          git -C .vcpkg checkout --quiet FETCH_HEAD
+          $head = git -C .vcpkg rev-parse HEAD
+          if ($head -ne $env:VCPKG_COMMIT) { throw "vcpkg at $head, expected $env:VCPKG_COMMIT" }
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          # HTTP 618 from the release-asset host of GitHub, a status curl --retry does not retry, failed four runs: up to 3 tries, 60 s apart; each try runs the unchanged bootstrap with its own check
+          foreach ($try in 1..3) {
+            .\.vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 3) { exit 1 }
+            Start-Sleep -Seconds 60
+          }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ inputs.no_cache != true }}
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ runner.os }}-build-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-ports/**') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-build-${{ env.VCPKG_COMMIT }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ inputs.no_cache != true }}
+        with:
+          path: .tool-cache
+          key: innosetup-${{ env.INNO_VERSION }}-${{ env.INNO_SHA256 }}
+      - name: Cache pinned Qt 6.8.3 dynamic SDK (Windows)
+        id: qt-cache
+        if: ${{ env.WITH_UI == 'ON' && inputs.no_cache != true }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .qt
+          key: qt-${{ runner.os }}-${{ env.QT_VERSION }}-aqt-${{ env.AQT_VERSION }}
+      - name: Install pinned Qt 6.8.3 from official Qt repository (Windows)
+        if: ${{ env.WITH_UI == 'ON' && steps.qt-cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install "aqtinstall==$env:AQT_VERSION"
+          python -m aqt install-qt windows desktop "$env:QT_VERSION" win64_msvc2022_64 --external 7z -O "$env:GITHUB_WORKSPACE/.qt"
+      - name: Configure Qt environment (Windows)
+        if: ${{ env.WITH_UI == 'ON' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $qtDir = "$env:GITHUB_WORKSPACE/.qt/$env:QT_VERSION/msvc2022_64"
+          if (-not (Test-Path "$qtDir/lib/cmake/Qt6/Qt6Config.cmake")) {
+            throw "Qt6Config.cmake not found under $qtDir"
+          }
+          "QT_DIR=$qtDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Download and verify Inno Setup 6.4.3 (SHA-256 checked before use)
+        id: inno
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path .tool-cache | Out-Null
+          $exe = Join-Path (Resolve-Path .tool-cache) "innosetup-$env:INNO_VERSION.exe"
+          if (-not (Test-Path -LiteralPath $exe)) {
+            Write-Host "Downloading $env:INNO_URL"
+            Invoke-WebRequest -Uri $env:INNO_URL -OutFile $exe -UseBasicParsing
+          }
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "innosetup-$env:INNO_VERSION.exe sha256=$actual"
+          if ($actual -ne $env:INNO_SHA256) {
+            Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+            throw "SHA-256 mismatch for Inno Setup: got $actual, expected $env:INNO_SHA256"
+          }
+          $installDir = Join-Path $env:RUNNER_TEMP 'innosetup6'
+          $p = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$installDir") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install exited with $($p.ExitCode)" }
+          $iscc = Join-Path $installDir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "ISCC.exe not found at $iscc" }
+          "iscc=$iscc" >> $env:GITHUB_OUTPUT
+      - name: Stage Dexmond MIE install tree
+        shell: pwsh
+        run: python engine/packaging/stage.py
+      - name: Build Windows Inno Setup installer
+        id: pkg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python engine/packaging/build_windows_installer.py --iscc "${{ steps.inno.outputs.iscc }}"
+          $meta = Get-Content build-pkg/out/windows-pkg-metadata.json -Raw | ConvertFrom-Json
+          "version=$($meta.version)" >> $env:GITHUB_OUTPUT
+          "short_sha=$($meta.short_sha)" >> $env:GITHUB_OUTPUT
+          "installer_name=$($meta.installer_name)" >> $env:GITHUB_OUTPUT
+      - name: Build the in-process signature probe for the cap baseline and the PE analysis probe for the own-files evidence (test only, after the installer, never packaged)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build build-pkg/engine-build --config Release --parallel 4 --target mie-signature-probe mie-pe-analysis-probe
+          $probe = Resolve-Path build-pkg/engine-build/Release/mie-signature-probe.exe
+          "MIE_SIGNATURE_PROBE=$probe" >> $env:GITHUB_ENV
+          $pe = Resolve-Path build-pkg/engine-build/Release/mie-pe-analysis-probe.exe
+          "MIE_PE_ANALYSIS_PROBE=$pe" >> $env:GITHUB_ENV
+      # The own-files evidence (diagnostic only) names the YARA strings that match and maps them onto the import
+      # table: the reference's YARA and PE libraries,
+      # pinned as in engine.yml. Test only; nothing of it is packaged.
+      - name: Install the YARA and PE libraries for the own-files evidence (pinned, test only)
+        run: python -m pip install yara-python==4.5.1 pefile==2024.8.26
+      - name: Run Windows acceptance tests (P-1 to P-11)
+        shell: pwsh
+        run: python engine/packaging/test_windows_pkg.py
+      - name: Upload unsigned Windows test installer (7 days)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dexmond-mie-windows-${{ steps.pkg.outputs.version }}-${{ steps.pkg.outputs.short_sha }}-UNSIGNED
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-pkg/out/${{ steps.pkg.outputs.installer_name }}
+            build-pkg/out/${{ steps.pkg.outputs.installer_name }}.sha256
+            build-pkg/out/SHA256SUMS
+            build-pkg/out/STAGED_SHA256SUMS
+
+  ubuntu-pkg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Prepare vcpkg at the pinned commit
+        run: |
+          set -eu
+          git init --quiet .vcpkg
+          git -C .vcpkg remote add origin https://github.com/microsoft/vcpkg
+          git -C .vcpkg fetch --quiet --depth 1 origin "$VCPKG_COMMIT"
+          git -C .vcpkg checkout --quiet FETCH_HEAD
+          test "$(git -C .vcpkg rev-parse HEAD)" = "$VCPKG_COMMIT"
+          mkdir -p .vcpkg-cache
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ inputs.no_cache != true }}
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-ubuntu2404-pkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-ports/**') }}
+          restore-keys: |
+            vcpkg-ubuntu2404-pkg-${{ env.VCPKG_COMMIT }}-
+      - name: Cache pinned Qt 6.8.3 dynamic SDK (Linux)
+        id: qt-cache
+        if: ${{ env.WITH_UI == 'ON' && inputs.no_cache != true }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .qt
+          key: qt-Linux-${{ env.QT_VERSION }}-aqt-${{ env.AQT_VERSION }}
+      - name: Install pinned Qt 6.8.3 from official Qt repository (Linux)
+        if: ${{ env.WITH_UI == 'ON' && steps.qt-cache.outputs.cache-hit != 'true' }}
+        run: |
+          set -eu
+          python -m pip install "aqtinstall==${AQT_VERSION}"
+          if ! python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu -O "$GITHUB_WORKSPACE/.qt"; then
+            rm -rf "$GITHUB_WORKSPACE/.qt"
+            printf '#!/bin/sh\n7z "$@"\nrc=$?\nif [ "$rc" -eq 2 ]; then exit 0; fi\nexit "$rc"\n' > /tmp/aqt-7z
+            chmod +x /tmp/aqt-7z
+            python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 --archives qtbase icu --external /tmp/aqt-7z -O "$GITHUB_WORKSPACE/.qt"
+          fi
+          for so6 in "$GITHUB_WORKSPACE/.qt/${QT_VERSION}/gcc_64/lib"/libQt6*.so.6; do
+            so="${so6%.6}"
+            if [ ! -e "$so" ]; then
+              ln -s "$(basename "$so6")" "$so"
+            fi
+          done
+      - name: Build, stage, and package in Ubuntu 24.04 LTS baseline container (compatible with Ubuntu LTS and Debian 13)
+        id: pkg
+        run: |
+          set -eu
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          QT_DIR_IN_CONTAINER=""
+          if [ "$WITH_UI" = "ON" ]; then
+            QT_DIR_IN_CONTAINER="$GITHUB_WORKSPACE/.qt/$QT_VERSION/gcc_64"
+            test -f "$QT_DIR_IN_CONTAINER/lib/cmake/Qt6/Qt6Config.cmake"
+          fi
+          docker run --rm \
+            -e VCPKG_COMMIT="$VCPKG_COMMIT" \
+            -e VCPKG_ROOT="$GITHUB_WORKSPACE/.vcpkg" \
+            -e VCPKG_DEFAULT_BINARY_CACHE="$GITHUB_WORKSPACE/.vcpkg-cache" \
+            -e VCPKG_DISABLE_METRICS=1 \
+            -e GITHUB_SHA="$GITHUB_SHA" \
+            -e MIE_LINUX_GPG_KEY_ID="$MIE_LINUX_GPG_KEY_ID" \
+            -e WITH_UI="$WITH_UI" \
+            -e QT_DIR="$QT_DIR_IN_CONTAINER" \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
+            -e WORKSPACE="$GITHUB_WORKSPACE" \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            -w "$GITHUB_WORKSPACE" \
+            ubuntu:24.04 \
+            bash -euxc '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends \
+                build-essential g++-14 cmake ninja-build pkg-config curl zip unzip tar git \
+                ca-certificates python3 dpkg-dev binutils perl \
+                libglib2.0-0t64 libgl1-mesa-dev libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+                libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+                libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+                libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+              # GCC 14 with -Werror kept: no warning is silenced
+              # This script is in single quotes: no single quote may appear in it, not even in a
+              # comment, or what follows it runs on the runner instead of in the container.
+              # Guard 1 (next line): stops the job if WORKSPACE is unset; docker run -e sets it only
+              # in the container. Guard 2 (last line of this script): stops the job unless /.dockerenv
+              # exists, as it does in a Docker container.
+              : "${WORKSPACE:?the build must run inside the Ubuntu 24.04 container}" && echo "IN-CONTAINER-START"
+              export CC=gcc-14 CXX=g++-14
+              g++-14 --version | head -1
+              git config --global --add safe.directory "*"
+              # HTTP 618 from the release-asset host of GitHub, a status curl --retry does not retry, failed four runs: up to 3 tries, 60 s apart; each try runs the unchanged bootstrap with its own check
+              for try in 1 2 3; do ./.vcpkg/bootstrap-vcpkg.sh -disableMetrics && break; [ "$try" -lt 3 ] || exit 1; sleep 60; done
+              python3 engine/packaging/stage.py
+              python3 engine/packaging/build_linux_packages.py
+              # Test tools for the corpus runs, built in the SAME release build folder after the
+              # packages exist; never staged or packaged (engine/packaging/corpus_tools.py)
+              cmake --build build-pkg/engine-build --parallel 4 --target mie-worker-run mie-parity-run
+              python3 engine/packaging/corpus_tools.py
+              chown -R "$HOST_UID:$HOST_GID" "$WORKSPACE/build-pkg" "$WORKSPACE/.vcpkg" "$WORKSPACE/.vcpkg-cache"
+              test -f /.dockerenv && echo "IN-CONTAINER-END"
+            '
+          python - <<'PY'
+          import json, os
+          with open("build-pkg/out/linux-pkg-metadata.json", encoding="utf-8") as f:
+              m = json.load(f)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for k in ("version", "short_sha", "deb_name", "tar_name"):
+                  out.write(f"{k}={m[k]}\n")
+          PY
+      - name: Install lintian and Qt X11/OpenGL runtime libraries on Ubuntu runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends lintian \
+            libglib2.0-0t64 libgl1 libopengl0 libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+      # The own-files evidence (diagnostic only) names the YARA strings that match and maps them onto the import
+      # table: the reference's YARA and PE libraries,
+      # pinned as in engine.yml. Test only; nothing of it is packaged.
+      - name: Install the YARA and PE libraries for the own-files evidence (pinned, test only)
+        run: python -m pip install yara-python==4.5.1 pefile==2024.8.26
+      - name: Run Linux acceptance tests on ubuntu-latest (L-1 to L-9)
+        run: python engine/packaging/test_linux_pkg.py
+      - name: Run .deb acceptance tests inside debian:13 container (L-3 to L-6, L-9)
+        run: |
+          set -eu
+          DEB_NAME="${{ steps.pkg.outputs.deb_name }}"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/mie-src:ro" \
+            debian:13 \
+            bash -euxc "
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends python3 passwd acl \
+                libglib2.0-0t64 libgl1 libopengl0 libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+                libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+                libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+                libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+              mkdir -p /tmp/mie-test/engine
+              cp -r /mie-src/engine/packaging /tmp/mie-test/engine/packaging
+              cp -r /mie-src/engine/third_party /tmp/mie-test/engine/third_party
+              cp '/mie-src/build-pkg/out/$DEB_NAME' '/tmp/mie-test/$DEB_NAME'
+              chmod -R a+rX /tmp/mie-test
+              useradd -m -s /bin/sh mieuser
+              python3 /tmp/mie-test/engine/packaging/test_linux_pkg.py --debian-container '/tmp/mie-test/$DEB_NAME'
+            "
+      - name: Upload the corpus-run tools of this release build (TEST artefact, never a package; 30 days)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dexmond-mie-corpus-tools-${{ steps.pkg.outputs.version }}-${{ steps.pkg.outputs.short_sha }}-TEST
+          retention-days: 30
+          if-no-files-found: error
+          path: build-pkg/corpus-out/
+      - name: Upload unsigned Linux test packages (7 days)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dexmond-mie-linux-${{ steps.pkg.outputs.version }}-${{ steps.pkg.outputs.short_sha }}-UNSIGNED
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-pkg/out/${{ steps.pkg.outputs.deb_name }}
+            build-pkg/out/${{ steps.pkg.outputs.tar_name }}
+            build-pkg/out/SHA256SUMS
+            build-pkg/out/STAGED_SHA256SUMS

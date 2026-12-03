@@ -13,3 +13,12 @@ quarantine/
 # OS
 .DS_Store
 Thumbs.db
+
+# Keys, keystores and environment files (never commit)
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+.env
+.env.*

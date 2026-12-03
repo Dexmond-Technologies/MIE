@@ -6,83 +6,44 @@ Product and tool names in the detection rules are used only to identify what a r
 
 Some rules match patterns associated with dual-use security tools that are also used legitimately (e.g. in authorised penetration testing). A match is not a finding of malicious intent.
 
-A lightweight malware inspection engine with a web dashboard, always-on
-real-time protection, quarantine, and a static analysis pipeline
-(hashing, entropy, YARA, PE analysis, archive inspection, and a known-hash
-reputation list).
+Dexmond MIE checks files and reports what it finds. It has not been tested against real malware.
 
-## Features
+## Overview
 
-- **Scan pipeline** — MD5/SHA1/SHA256 hashing, Shannon entropy, YARA matching,
-  PE (Windows executable) analysis, string/IOC extraction, weighted scoring.
-- **Reputation list** — instant verdicts for known-good/known-bad hashes.
-- **Archive scanning** — looks inside `.zip/.tar/.jar` (zip-slip & zip-bomb safe).
-- **Real-time protection** — watches Downloads/Desktop/Documents/Temp and scans
-  new files as they arrive; optional auto-quarantine of malicious files.
-- **Quarantine** — isolates threats (neutralized on disk), with restore/delete.
-- **Web dashboard** — light, enterprise-style UI at `http://localhost:8888`.
-- **Local security** — every command endpoint requires a per-machine access
-  token (stored `0600`); loopback-only host check blocks DNS rebinding.
+MIE is a free, open-source, on-demand local file scanner for Windows and Linux built in C++20:
 
-## Requirements
+- **Per-file confined worker (`mie-worker`)** — MIE scans the files and folders you ask it to scan, each file in a separate program. It does not watch folders and does not scan anything on its own.
+- **Per-user local background service (`mie-service`)** — Communicates strictly over a per-user local channel (Windows named pipe / Linux Unix domain socket) with no network listener, no telemetry, and no auto-updater.
+- **Command-line tool (`mie`) and Qt 6 desktop window (`mie-ui`)** — Scan files and folders, view structured findings (engine version, profile, rule-set state), and move flagged files into or restore/delete them from quarantine with explicit confirmation.
+- **Qt 6 LGPLv3 dynamic linking** — When the graphical window (`mie-ui`) is included, the Qt 6 libraries (`QtCore`, `QtGui`, `QtWidgets`, and the platform plugin) are shipped as separate replaceable shared library files accompanied by `LGPL-3.0.txt`, `GPL-3.0.txt`, `QT-LGPL-NOTICE.txt`, and `QT-SOURCE-OFFER.txt`.
 
-- Python 3.10+ (3.11 or 3.12 recommended)
-- On Windows, the desktop window uses **WebView2**, which ships with current
-  Windows 10/11. If missing, install the "Evergreen WebView2 Runtime" from
-  Microsoft.
+## What MIE checks
 
-## Run from source
+- **Hashes & known-hash list** — MD5, SHA-1, SHA-256 against the pinned `data/reputation.json` list (which ships with the two EICAR test-file digests).
+- **YARA rules** — Shipped stage-1 rule set (`engine/data/rules-stage1/`), pinned by SHA-256 at build time.
+- **Windows PE analysis** — PE header, section entropy, overlay detection, suspicious import chains, and Authenticode signature verification (with an agreeing second check: `WinVerifyTrust` on Windows, OpenSSL `PKCS7_verify` against pinned roots on Linux).
+- **Archives** — Inspects `.zip` and `.tar` (including `.tgz` / `.tar.gz` / `.tar.bz2` / `.tar.xz`) with path-traversal checks and size/member/depth limits.
+- **Quarantine** — Explicit user confirmation is required to quarantine, restore, or permanently delete a file. Stored bytes are owner-only and restored byte-identically without overwriting existing files or following symlinks/junctions.
 
-```bat
-git clone https://github.com/Dexmond-Technologies/MIE.git
-cd MIE
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+## Limits (read before relying on it)
 
-python main.py gui            :: full app: dashboard window + tray + protection
-python main.py background     :: tray + real-time protection, no window
-python main.py scan <path>    :: one-off scan of a file or folder (add --output json)
-```
+- **Detection of real malware has not been measured.** MIE has been tested only with the harmless EICAR test files, synthetic samples, and benign corpora.
+- **Account boundary:** Other user accounts on this computer cannot control MIE. Programs that run under your own account can.
+- **Linux scope:** This version does not judge Linux programs. It checks Windows programs, scripts, documents and archives.
+- **No folder watching or on-access blocking:** MIE scans the files and folders you ask it to scan, each file in a separate program. It does not watch folders and does not scan anything on its own. It does not replace your regular OS security software (for example Microsoft Defender).
+- **Unopened container formats:** Archives and containers outside ZIP and TAR (including 7z, RAR, ISO, CAB, MSI, OLE/Office legacy containers, PDF, LNK, and disk images) are named and reported as `not_fully_scanned`; their contents are not unpacked.
+- **Certificate revocation:**
+  - Windows: online revocation of signing certificates is not checked. Windows' own list of distrusted certificates is consulted. A certificate that you have marked as distrusted for your own account only is not seen by MIE's signature check.
+  - Linux: certificate revocation is not checked.
+- **Unsigned Windows builds:** Windows installers are currently unsigned (`UNSIGNED`), so Windows SmartScreen will display an unrecognized-publisher warning.
+- **No automatic updates:** MIE has no network client and performs no automatic updates of binaries or rules.
 
-The dashboard is always reachable in a browser at `http://localhost:8888`
-while the app is running. Set `DEXMOND_PORT` to change the port.
+## Installation & opt-in autostart
 
-## Where data is stored
+- **Windows:** Per-user Inno Setup installer (`%LOCALAPPDATA%\Programs\Dexmond MIE`, no administrator elevation required). Sign-in autostart is an optional per-user task during installation. User data is stored in `%LOCALAPPDATA%\DexmondMIE` and kept by default on uninstall.
+- **Linux (`.deb`):** Installs into `/opt/dexmond-mie` with `/usr/bin/mie` (and `/usr/bin/mie-ui` when UI is included). Sign-in autostart is opt-in per user via `/opt/dexmond-mie/mie-autostart --enable` (disable with `--disable`). User data lives in `~/.local/share/dexmond-mie` and is untouched by package removal or purge.
+- **Linux (`.tar.gz`):** Portable archive runnable directly as a regular user without root privileges.
 
-| | Running from source | Packaged `.exe` |
-|---|---|---|
-| YARA rules | `./rules` | bundled inside the app |
-| Reputation seed | `./data/reputation.json` | bundled, copied to app-data on first run |
-| Token / state / quarantine | `./data`, `./quarantine` | `%LOCALAPPDATA%\DexmondMIE` |
+## Testing with EICAR
 
-Runtime files (the auth token, live state, quarantined files) are never
-committed to git — see `.gitignore`.
-
-## Build the Windows package
-
-On a **Windows** machine with the repo cloned and requirements installed:
-
-```bat
-pip install pyinstaller
-pyinstaller dexmond_mie.spec
-```
-
-This produces a one-folder build at `dist\DexmondMIE\`. Run
-`dist\DexmondMIE\DexmondMIE.exe` to launch. Distribute the whole
-`DexmondMIE` folder (or wrap it with an installer such as Inno Setup).
-
-### Before shipping to production
-
-- **Code-sign** `DexmondMIE.exe` with an Authenticode certificate — an unsigned
-  security tool is aggressively flagged by SmartScreen and other AV.
-- Add an application **icon** (`assets/dexmond.ico`, referenced in the `.spec`).
-- Test the packaged build on a clean Windows VM (the window, tray, real-time
-  protection, and quarantine paths have not yet been exercised on Windows).
-- Consider an installer that sets **auto-start on login** if you want protection
-  to run continuously.
-
-## Testing safely
-
-Use the standard **EICAR** test string (harmless, detected by every AV) to
-verify detection without touching real malware.
+Use the standard **EICAR** test file (a harmless string defined by EICAR for verifying scanner plumbing) to check detection and quarantine round-trip without touching real malware.
