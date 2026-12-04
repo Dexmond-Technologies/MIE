@@ -13,7 +13,7 @@ const char* const kCliUsage = "usage: mie-ui [--endpoint NAME]";
 
 const char* const kHeaderBrand = "DEXMOND MIE";
 const char* const kHeaderSubtitle = "Malware Inspection Engine";
-const char* const kHeaderVersionDefault = "V1.0";
+const char* const kHeaderVersionDefault = "V1.0.1";
 const char* const kHeaderEngineOffline = "Engine: offline";
 const char* const kPanelInspectionTitle = "FILE INSPECTION WORKSPACE";
 const char* const kPanelResultsTitle = "INSPECTION RESULTS";
@@ -50,6 +50,7 @@ const char* const kTabTrusted = "Trusted files";
 const char* const kTabAbout = "About and limits";
 
 const char* const kCheckingService = "Checking MIE's background service...";
+const char* const kStartingService = "Starting MIE's background service...";
 const char* const kServiceNotRunning = "MIE's background service is not running.";
 const char* const kHeldByOtherAccount = mie::channel::kHeldByOtherAccountMessage;
 const char* const kBadServiceAnswer =
@@ -59,6 +60,7 @@ const char* const kEngineAbsentNotice =
 const char* const kNotAvailableInBuild = "Not available in this build.";
 
 const char* const kButtonRefresh = "Refresh";
+const char* const kButtonStartService = "Start service";
 const char* const kLabelServiceVersionPrefix = "Service version: ";
 const char* const kLabelEngineStatePrefix = "Engine state: ";
 const char* const kLabelLastRefreshPrefix = "Last refresh: ";

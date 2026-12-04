@@ -442,6 +442,8 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
             {
                 "/opt/dexmond-mie/mie-ui": 0o755,
                 "/usr/bin/mie-ui": 0o755,
+                "/usr/share/applications/dexmond-mie.desktop": 0o644,
+                "/usr/share/icons/hicolor/256x256/apps/dexmond-mie.png": 0o644,
                 "/opt/dexmond-mie/qt.conf": 0o644,
                 "/opt/dexmond-mie/plugins/platforms/libqxcb.so": 0o644,
                 "/opt/dexmond-mie/licenses/LGPL-3.0.txt": 0o644,
@@ -490,7 +492,18 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         "/usr/bin/mie",
     }
     if with_ui:
-        allowed_outside_dpkg.add("/usr/bin/mie-ui")
+        allowed_outside_dpkg.update(
+            {
+                "/usr/bin/mie-ui",
+                "/usr/share/applications",
+                "/usr/share/applications/dexmond-mie.desktop",
+                "/usr/share/icons",
+                "/usr/share/icons/hicolor",
+                "/usr/share/icons/hicolor/256x256",
+                "/usr/share/icons/hicolor/256x256/apps",
+                "/usr/share/icons/hicolor/256x256/apps/dexmond-mie.png",
+            }
+        )
     stray = [
         p
         for p in sorted(added)

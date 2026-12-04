@@ -22,10 +22,15 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#MyOutputDir}
 OutputBaseFilename={#MyOutputBaseFilename}
+SetupIconFile=dexmond-mie.ico
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayName={#MyAppName}
+#if MyWithUI == "1"
+UninstallDisplayIcon={app}\mie-ui.exe
+#else
 UninstallDisplayIcon={app}\mie-service.exe
+#endif
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoProductName={#MyAppName}
@@ -54,6 +59,12 @@ Name: "{userprograms}\{#MyAppName}\{#MyStartMenuUninstall}"; Filename: "{uninsta
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\mie-service.exe"""; Tasks: autostart; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\mie-service.exe"; Flags: nowait runhidden skipifsilent
+#if MyWithUI == "1"
+Filename: "{app}\mie-ui.exe"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+#endif
 
 [Code]
 procedure StopRunningService(const AppDir: String);

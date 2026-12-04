@@ -12,12 +12,17 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QProcess>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSizePolicy>
 #include <QStyle>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "arctic_theme.hpp"
 #include "text_sanitize.hpp"
@@ -399,6 +404,13 @@ QWidget* MainWindow::buildHeader() {
     header_refresh_time_->setObjectName(QStringLiteral("headerTimestamp"));
     header_refresh_time_->setWordWrap(false);
 
+    state_start_service_button_ = new QPushButton(from_u8(strings::kButtonStartService), header);
+    state_start_service_button_->setObjectName(QStringLiteral("primaryButton"));
+    state_start_service_button_->hide();
+    connect(state_start_service_button_, &QPushButton::clicked, this, [this]() {
+        startBackgroundService();
+    });
+
     state_refresh_button_ = new QPushButton(from_u8(strings::kButtonRefresh), header);
     state_refresh_button_->setObjectName(QStringLiteral("compactButton"));
     connect(state_refresh_button_, &QPushButton::clicked, this, [this]() {
@@ -412,6 +424,7 @@ QWidget* MainWindow::buildHeader() {
     row->addWidget(header_engine_pill_, 0, Qt::AlignVCenter);
     row->addWidget(header_rules_pill_, 0, Qt::AlignVCenter);
     row->addWidget(header_refresh_time_, 0, Qt::AlignVCenter);
+    row->addWidget(state_start_service_button_, 0, Qt::AlignVCenter);
     row->addWidget(state_refresh_button_, 0, Qt::AlignVCenter);
 
     return header;
@@ -1172,6 +1185,70 @@ void MainWindow::clearScanResult() {
     scan_result_box_->hide();
 }
 
+bool MainWindow::tryStartSiblingService() {
+    const QFileInfo self_info(QCoreApplication::applicationFilePath());
+    const QDir app_dir = self_info.dir();
+#ifdef _WIN32
+    const QString svc_path = app_dir.filePath(QStringLiteral("mie-service.exe"));
+#else
+    const QString svc_path = app_dir.filePath(QStringLiteral("mie-service"));
+#endif
+    const QFileInfo svc_info(svc_path);
+    if (!svc_info.exists() || !svc_info.isFile() || svc_info.isSymLink()) {
+        return false;
+    }
+
+#ifdef _WIN32
+    const std::wstring app_w = QDir::toNativeSeparators(svc_info.absoluteFilePath()).toStdWString();
+    const std::wstring dir_w = QDir::toNativeSeparators(app_dir.absolutePath()).toStdWString();
+    std::wstring cmd_w = L"\"" + app_w + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    const BOOL ok = ::CreateProcessW(
+        app_w.c_str(),
+        cmd_w.data(),
+        nullptr,
+        nullptr,
+        FALSE,
+        CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+        nullptr,
+        dir_w.c_str(),
+        &si,
+        &pi);
+    if (!ok) {
+        return false;
+    }
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    return true;
+#else
+    return QProcess::startDetached(svc_info.absoluteFilePath(), {}, app_dir.absolutePath());
+#endif
+}
+
+void MainWindow::startBackgroundService() {
+    if (!options_.endpoint_override.empty() || options_.connect_fn) {
+        return;
+    }
+    if (tryStartSiblingService()) {
+        state_notice_label_->setText(from_u8(strings::kStartingService));
+        state_notice_label_->show();
+        QTimer::singleShot(500, this, [this]() {
+            refreshStatus();
+            refreshQuarantine();
+            refreshTrusted();
+        });
+        QTimer::singleShot(1600, this, [this]() {
+            refreshStatus();
+            refreshQuarantine();
+            refreshTrusted();
+        });
+    }
+}
+
 void MainWindow::onStatusFinished(const StatusReply& reply) {
     const QString now_hms = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss"));
     if (header_refresh_time_ != nullptr) {
@@ -1180,6 +1257,9 @@ void MainWindow::onStatusFinished(const StatusReply& reply) {
     if (last_refresh_label_ != nullptr) {
         last_refresh_label_->setText(from_u8(strings::kLabelLastRefreshPrefix) + now_hms);
     }
+
+    const bool can_launch_local_service =
+        options_.auto_start_service && options_.endpoint_override.empty() && !options_.connect_fn;
 
     if (reply.channel != ChannelState::Ok) {
         clearStateDetails();
@@ -1194,16 +1274,38 @@ void MainWindow::onStatusFinished(const StatusReply& reply) {
 
         if (reply.channel == ChannelState::ServiceNotRunning) {
             updateTrayText(from_u8(strings::kTrayServiceNotRunning));
+            if (can_launch_local_service) {
+                if (state_start_service_button_ != nullptr) {
+                    state_start_service_button_->show();
+                }
+                if (!service_autostart_attempted_) {
+                    service_autostart_attempted_ = true;
+                    startBackgroundService();
+                }
+            }
         } else if (reply.channel == ChannelState::HeldByOtherAccount) {
+            if (state_start_service_button_ != nullptr) {
+                state_start_service_button_->hide();
+            }
             updateTrayText(from_u8(strings::kHeldByOtherAccount));
         } else {
+            if (state_start_service_button_ != nullptr) {
+                state_start_service_button_->hide();
+            }
             updateTrayText(from_u8(strings::kTrayBadAnswer));
         }
         emit statusApplied();
         return;
     }
 
+    if (state_start_service_button_ != nullptr) {
+        state_start_service_button_->hide();
+    }
+
     const QString version = sanitize_untrusted_text(reply.status.version, 128);
+    if (header_version_pill_ != nullptr && !version.isEmpty()) {
+        header_version_pill_->setText(QStringLiteral("V") + version);
+    }
     const QString engine = sanitize_untrusted_text(reply.status.engine, 128);
     const QString watching = reply.status.monitoring ? from_u8(strings::kFolderWatchingOn)
                                                      : from_u8(strings::kFolderWatchingOff);
@@ -1224,6 +1326,10 @@ void MainWindow::onStatusFinished(const StatusReply& reply) {
                       engine_tone,
                       rules,
                       rules_tone(reply.status.rules));
+
+    if (reply.status.engine == "starting" && options_.refresh_interval_ms > 0) {
+        QTimer::singleShot(600, this, &MainWindow::refreshStatus);
+    }
 
     if (reply.status.engine == "absent") {
         state_notice_label_->setText(from_u8(strings::kEngineAbsentNotice));
