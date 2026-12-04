@@ -137,7 +137,6 @@ extern const char* const kTrustedRefreshButton;
 // About and limits panel
 extern const char* const kAboutHeading;
 extern const char* const kAboutAccountsSentence;
-extern const char* const kAboutMalwareSentence;
 extern const char* const kAboutLinuxSentence;
 extern const char* const kAboutLicenceNote;
 extern const char* const kAboutOpenLicencesButton;
@@ -150,6 +149,6 @@ struct NamedText {
 };
 
 // Every user-facing text constant for automated word auditing (T-8).
-std::array<NamedText, 119> all_texts();
+std::array<NamedText, 120> all_texts();
 
 }  // namespace mie::ui::strings
