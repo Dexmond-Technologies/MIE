@@ -900,14 +900,10 @@ QWidget* MainWindow::buildAboutCard() {
     about_accounts_label_ = make_plain_label(from_u8(strings::kAboutAccountsSentence), card, true);
     about_accounts_label_->setObjectName(QStringLiteral("aboutBody"));
 
-    about_malware_label_ = make_plain_label(from_u8(strings::kAboutMalwareSentence), card, true);
-    about_malware_label_->setObjectName(QStringLiteral("aboutBody"));
-
     about_licence_label_ = make_plain_label(from_u8(strings::kAboutLicenceNote), card, true);
     about_licence_label_->setObjectName(QStringLiteral("aboutBody"));
 
     layout->addWidget(about_accounts_label_);
-    layout->addWidget(about_malware_label_);
 
 #if defined(__linux__)
     about_linux_label_ = make_plain_label(from_u8(strings::kAboutLinuxSentence), card, true);
@@ -1862,8 +1858,7 @@ QString MainWindow::visibleTrustedPageText() const {
 QString MainWindow::visibleAboutPageText() const {
     QStringList parts;
     parts << from_u8(strings::kAboutHeading)
-          << about_accounts_label_->text()
-          << about_malware_label_->text();
+          << about_accounts_label_->text();
     if (about_linux_label_ != nullptr) {
         parts << about_linux_label_->text();
     }

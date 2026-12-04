@@ -133,8 +133,6 @@ const char* const kTrustedRefreshButton = "Refresh";
 const char* const kAboutHeading = "Dexmond MIE";
 const char* const kAboutAccountsSentence =
     "Other user accounts on this computer cannot control MIE. Programs that run under your own account can.";
-const char* const kAboutMalwareSentence =
-    "MIE has not been tested against real malware.";
 const char* const kAboutLinuxSentence =
     "This version does not judge Linux programs. It checks Windows programs, scripts, documents and archives.";
 const char* const kAboutLicenceNote =
@@ -143,7 +141,7 @@ const char* const kAboutOpenLicencesButton = "Open licence texts";
 const char* const kLicenceNotInstalled = "licence texts not installed";
 const char* const kLicenceOpened = "Opened licence texts folder.";
 
-std::array<NamedText, 119> all_texts() {
+std::array<NamedText, 120> all_texts() {
     return {{
         {"kProductName", kProductName},
         {"kSettingsOrg", kSettingsOrg},
@@ -186,12 +184,14 @@ std::array<NamedText, 119> all_texts() {
         {"kTabTrusted", kTabTrusted},
         {"kTabAbout", kTabAbout},
         {"kCheckingService", kCheckingService},
+        {"kStartingService", kStartingService},
         {"kServiceNotRunning", kServiceNotRunning},
         {"kHeldByOtherAccount", kHeldByOtherAccount},
         {"kBadServiceAnswer", kBadServiceAnswer},
         {"kEngineAbsentNotice", kEngineAbsentNotice},
         {"kNotAvailableInBuild", kNotAvailableInBuild},
         {"kButtonRefresh", kButtonRefresh},
+        {"kButtonStartService", kButtonStartService},
         {"kLabelServiceVersionPrefix", kLabelServiceVersionPrefix},
         {"kLabelEngineStatePrefix", kLabelEngineStatePrefix},
         {"kLabelLastRefreshPrefix", kLabelLastRefreshPrefix},
@@ -258,7 +258,6 @@ std::array<NamedText, 119> all_texts() {
         {"kTrustedRefreshButton", kTrustedRefreshButton},
         {"kAboutHeading", kAboutHeading},
         {"kAboutAccountsSentence", kAboutAccountsSentence},
-        {"kAboutMalwareSentence", kAboutMalwareSentence},
         {"kAboutLinuxSentence", kAboutLinuxSentence},
         {"kAboutLicenceNote", kAboutLicenceNote},
         {"kAboutOpenLicencesButton", kAboutOpenLicencesButton},
