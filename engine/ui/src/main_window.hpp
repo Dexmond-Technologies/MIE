@@ -32,6 +32,7 @@ struct MainWindowOptions {
     QString licence_dir_override;
     bool persist_geometry = true;
     bool auto_initial_refresh = true;
+    bool auto_start_service = true;
     // Optional confirmation callback override for headless Qt tests; default shows QMessageBox::question.
     std::function<bool(const QString&, const QString&)> confirm_fn;
 };
@@ -179,6 +180,8 @@ private:
     void setScanInProgress(bool active, const QString& path = {});
     void clearStateDetails();
     void clearScanResult();
+    bool tryStartSiblingService();
+    void startBackgroundService();
     void loadWindowGeometry();
     void saveWindowGeometry() const;
     bool askConfirmation(const QString& title, const QString& prompt);
@@ -188,12 +191,14 @@ private:
     ServiceClient client_;
     QTimer refresh_timer_;
     bool explicit_quit_ = false;
+    bool service_autostart_attempted_ = false;
 
     // Top application header widgets
     QLabel* header_version_pill_ = nullptr;
     QLabel* header_engine_pill_ = nullptr;
     QLabel* header_rules_pill_ = nullptr;
     QLabel* header_refresh_time_ = nullptr;
+    QPushButton* state_start_service_button_ = nullptr;
     QPushButton* state_refresh_button_ = nullptr;
 
     // Service alert banner & Engine/System status card

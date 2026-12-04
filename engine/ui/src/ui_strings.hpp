@@ -51,6 +51,7 @@ extern const char* const kTabAbout;
 
 // Fixed service / channel notices
 extern const char* const kCheckingService;
+extern const char* const kStartingService;
 extern const char* const kServiceNotRunning;
 extern const char* const kHeldByOtherAccount;
 extern const char* const kBadServiceAnswer;
@@ -59,6 +60,7 @@ extern const char* const kNotAvailableInBuild;
 
 // State panel labels and values
 extern const char* const kButtonRefresh;
+extern const char* const kButtonStartService;
 extern const char* const kLabelServiceVersionPrefix;
 extern const char* const kLabelEngineStatePrefix;
 extern const char* const kLabelLastRefreshPrefix;

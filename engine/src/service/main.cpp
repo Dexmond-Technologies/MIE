@@ -541,6 +541,22 @@ int main(int argc, char** argv) {
     std::puts("mie-service: listening");
     std::fflush(stdout);
 
+#ifdef _WIN32
+    // When launched from HKCU\Run, Start Menu, or Setup, Windows creates a solo console window
+    // exclusively for mie-service.exe (GetConsoleProcessList == 1 with stdout as a console).
+    // Detach that console so users never see an empty black CMD window; terminals and test pipes
+    // stay attached.
+    {
+        const HANDLE out = ::GetStdHandle(STD_OUTPUT_HANDLE);
+        if (out != nullptr && out != INVALID_HANDLE_VALUE && ::GetFileType(out) == FILE_TYPE_CHAR) {
+            DWORD pids[2] = {};
+            if (::GetConsoleProcessList(pids, 2) == 1) {
+                ::FreeConsole();
+            }
+        }
+    }
+#endif
+
     while (!g_stop.load()) {
         const auto connection = server->accept(250, error);
         if (!connection) {

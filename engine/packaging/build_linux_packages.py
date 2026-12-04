@@ -215,7 +215,35 @@ def build_deb(
         (usr_bin / "mie-ui").write_text(
             "#!/bin/sh\n"
             "set -eu\n"
+            'if [ -z "${QT_QPA_PLATFORM:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] && '
+            "[ ! -e /opt/dexmond-mie/plugins/platforms/libqwayland-generic.so ]; then\n"
+            "    export QT_QPA_PLATFORM=xcb\n"
+            "fi\n"
             'exec /opt/dexmond-mie/mie-ui "$@"\n',
+            encoding="utf-8",
+        )
+        # System-wide desktop launcher and 256x256 app icon for Show Applications / quick launch
+        icon_src = PACKAGING_DIR.parent / "ui" / "assets" / "dexmond-mie.png"
+        if icon_src.is_file():
+            icon_dst = deb_root / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "dexmond-mie.png"
+            icon_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(icon_src, icon_dst)
+        app_desktop = deb_root / "usr" / "share" / "applications" / "dexmond-mie.desktop"
+        app_desktop.parent.mkdir(parents=True, exist_ok=True)
+        app_desktop.write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Version=1.0\n"
+            f"Name={wording['product_name']}\n"
+            "GenericName=Malware Inspection Engine\n"
+            f"Comment={wording['fixed_sentences']['what_it_does']}\n"
+            "Exec=/usr/bin/mie-ui\n"
+            "Icon=dexmond-mie\n"
+            "Terminal=false\n"
+            "Categories=System;Security;Utility;\n"
+            "Keywords=malware;scanner;security;yara;dexmond;mie;\n"
+            "StartupNotify=true\n"
+            "StartupWMClass=mie-ui\n",
             encoding="utf-8",
         )
 
