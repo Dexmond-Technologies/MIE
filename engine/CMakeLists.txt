@@ -205,6 +205,11 @@ add_library(mie_pe_analysis STATIC src/pe/pe_analysis.cpp)
 target_include_directories(mie_pe_analysis PUBLIC include)
 target_link_libraries(mie_pe_analysis PUBLIC mie_pe mie_core)
 
+# ---- bounded static reader for Linux ELF executables (ELF32/ELF64, v1.1) -----------
+add_library(mie_elf STATIC src/elf/elf_reader.cpp)
+target_include_directories(mie_elf PUBLIC include)
+target_link_libraries(mie_elf PUBLIC mie_core)
+
 # ---- zip and tar container readers (own code; decompression by zlib, bzip2, liblzma) ----
 add_library(mie_archive STATIC ${MIE_ARCHIVE_SOURCES})
 target_include_directories(mie_archive PUBLIC include)
@@ -271,6 +276,11 @@ endif()
 target_include_directories(mie_quarantine PUBLIC include)
 target_link_libraries(mie_quarantine PUBLIC mie_core PRIVATE nlohmann_json::nlohmann_json)
 
+# ---- opt-in folder watcher for mie-service dispatch (Linux inotify / Win32, v1.1) --
+add_library(mie_folder_watcher STATIC src/service/folder_watcher.cpp)
+target_include_directories(mie_folder_watcher PUBLIC include)
+target_link_libraries(mie_folder_watcher PRIVATE Threads::Threads)
+
 if(MIE_WITH_RULES)
   # The service scans through confined workers (worker host), so it exists only with the rules
   # engine; every release and every CI test build has it. It finds mie-worker next to itself.
@@ -333,7 +343,9 @@ if(MIE_BUILD_TESTS)
   add_executable(mie_tests
     tests/test_archive.cpp
     tests/test_data_pins.cpp
+    tests/test_elf_reader.cpp
     tests/test_entropy.cpp
+    tests/test_folder_watcher.cpp
     tests/test_frame.cpp
     tests/test_hash.cpp
     tests/test_pe_d2.cpp
@@ -346,8 +358,8 @@ if(MIE_BUILD_TESTS)
     tests/test_strings_d5.cpp
     tests/test_transport.cpp
   )
-  target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive mie_signature mie_pe_analysis LibLZMA::LibLZMA
-                        Catch2::Catch2WithMain Threads::Threads)
+  target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive mie_signature mie_pe_analysis mie_elf
+                        mie_folder_watcher LibLZMA::LibLZMA Catch2::Catch2WithMain Threads::Threads)
   target_compile_definitions(mie_tests PRIVATE "MIE_SCORING_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.reference.json\"")
   target_compile_definitions(mie_tests PRIVATE "MIE_STAGE1_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.stage1.json\"")
   target_compile_definitions(mie_tests PRIVATE "MIE_REPO_ROOT_DIR=\"${MIE_REPO_ROOT_SLASHES}\"")
