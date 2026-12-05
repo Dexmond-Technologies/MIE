@@ -13,7 +13,7 @@ const char* const kCliUsage = "usage: mie-ui [--endpoint NAME]";
 
 const char* const kHeaderBrand = "DEXMOND MIE";
 const char* const kHeaderSubtitle = "Malware Inspection Engine";
-const char* const kHeaderVersionDefault = "V1.0.1";
+const char* const kHeaderVersionDefault = "V1.1.0";
 const char* const kHeaderEngineOffline = "Engine: offline";
 const char* const kPanelInspectionTitle = "FILE INSPECTION WORKSPACE";
 const char* const kPanelResultsTitle = "INSPECTION RESULTS";
@@ -136,7 +136,7 @@ const char* const kAboutAccountsSentence =
 const char* const kAboutScopeSentence =
     "Checks Windows PE executables, Linux ELF static headers and sections, scripts, documents, and archives. Folder watching is off by default unless explicitly enabled.";
 const char* const kAboutPreviewSentence =
-    "This is an unsigned preview build and has not yet been evaluated against a real-world malware corpus.";
+    "Unsigned pre-release build (v1.1.0-rc1). Verify published SHA256SUMS before installing.";
 const char* const kAboutLicenceNote =
     "MIE is free; it uses Qt under the GNU LGPL version 3.";
 const char* const kAboutOpenLicencesButton = "Open licence texts";

@@ -67,21 +67,18 @@ def own_files_line(scan_lines: list[dict]) -> tuple[bool, str]:
 
 
 EXPECTED_FIXED_SENTENCES = {
-    "what_it_does": (
-        "Dexmond MIE checks files and reports what it finds. "
-        "It has not been tested against real malware."
-    ),
+    "what_it_does": "Dexmond MIE checks files and reports what it finds.",
     "account_boundary": (
         "Other user accounts on this computer cannot control MIE. "
         "Programs that run under your own account can."
     ),
     "linux_scope": (
-        "This version does not judge Linux programs. "
-        "It checks Windows programs, scripts, documents and archives."
+        "MIE checks Windows PE programs, Linux ELF binaries, "
+        "scripts, documents, and archives."
     ),
     "scan_scope": (
         "MIE scans the files and folders you ask it to scan, each file in a separate program. "
-        "It does not watch folders and does not scan anything on its own."
+        "Background folder watching is off by default and runs only for folders you explicitly configure."
     ),
 }
 

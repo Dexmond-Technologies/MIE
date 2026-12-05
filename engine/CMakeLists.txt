@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(mie_engine VERSION 1.0.1 LANGUAGES CXX)
+project(mie_engine VERSION 1.1.0 LANGUAGES CXX)
 
 # Builds happen in CI only (GitHub Actions, Windows and Ubuntu runners).
 
