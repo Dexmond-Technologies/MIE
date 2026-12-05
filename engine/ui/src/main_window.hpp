@@ -273,7 +273,8 @@ private:
 
     // About & limits card widgets
     QLabel* about_accounts_label_ = nullptr;
-    QLabel* about_linux_label_ = nullptr;
+    QLabel* about_scope_label_ = nullptr;
+    QLabel* about_preview_label_ = nullptr;
     QLabel* about_licence_label_ = nullptr;
     QPushButton* open_licences_button_ = nullptr;
     QLabel* licence_status_label_ = nullptr;

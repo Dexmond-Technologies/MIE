@@ -900,17 +900,18 @@ QWidget* MainWindow::buildAboutCard() {
     about_accounts_label_ = make_plain_label(from_u8(strings::kAboutAccountsSentence), card, true);
     about_accounts_label_->setObjectName(QStringLiteral("aboutBody"));
 
+    about_scope_label_ = make_plain_label(from_u8(strings::kAboutScopeSentence), card, true);
+    about_scope_label_->setObjectName(QStringLiteral("aboutBody"));
+
+    about_preview_label_ = make_plain_label(from_u8(strings::kAboutPreviewSentence), card, true);
+    about_preview_label_->setObjectName(QStringLiteral("aboutBody"));
+
     about_licence_label_ = make_plain_label(from_u8(strings::kAboutLicenceNote), card, true);
     about_licence_label_->setObjectName(QStringLiteral("aboutBody"));
 
     layout->addWidget(about_accounts_label_);
-
-#if defined(__linux__)
-    about_linux_label_ = make_plain_label(from_u8(strings::kAboutLinuxSentence), card, true);
-    about_linux_label_->setObjectName(QStringLiteral("aboutBody"));
-    layout->addWidget(about_linux_label_);
-#endif
-
+    layout->addWidget(about_scope_label_);
+    layout->addWidget(about_preview_label_);
     layout->addWidget(about_licence_label_);
 
     licence_status_label_ = make_plain_label(QString{}, card, true);
@@ -1858,11 +1859,10 @@ QString MainWindow::visibleTrustedPageText() const {
 QString MainWindow::visibleAboutPageText() const {
     QStringList parts;
     parts << from_u8(strings::kAboutHeading)
-          << about_accounts_label_->text();
-    if (about_linux_label_ != nullptr) {
-        parts << about_linux_label_->text();
-    }
-    parts << about_licence_label_->text();
+          << about_accounts_label_->text()
+          << about_scope_label_->text()
+          << about_preview_label_->text()
+          << about_licence_label_->text();
     if (!licence_status_label_->isHidden() && !licence_status_label_->text().isEmpty()) {
         parts << licence_status_label_->text();
     }

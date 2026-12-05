@@ -85,6 +85,9 @@ struct EngineOptions {
     bool d14_overlay = false;
     // D-12 (N-1): certificate bytes are left out of the overlay entropy only when verified.
     bool d12_verified_certificate_only = false;
+    // v1.1: bounded static ELF32/ELF64 header, segment, section, RWX, PT_GNU_STACK, entropy, and
+    // packer inspection. Disabled in the parity profile so parity matches the Python reference.
+    bool elf_inspection = true;
     archive::Options archive;  // its limits are overwritten from the scoring table's limits
     std::vector<std::string> trusted_publishers;  // publishers whose valid signature gives the cap
 };

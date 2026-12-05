@@ -133,15 +133,17 @@ const char* const kTrustedRefreshButton = "Refresh";
 const char* const kAboutHeading = "Dexmond MIE";
 const char* const kAboutAccountsSentence =
     "Other user accounts on this computer cannot control MIE. Programs that run under your own account can.";
-const char* const kAboutLinuxSentence =
-    "This version does not judge Linux programs. It checks Windows programs, scripts, documents and archives.";
+const char* const kAboutScopeSentence =
+    "Checks Windows PE executables, Linux ELF static headers and sections, scripts, documents, and archives. Folder watching is off by default unless explicitly enabled.";
+const char* const kAboutPreviewSentence =
+    "This is an unsigned preview build and has not yet been evaluated against a real-world malware corpus.";
 const char* const kAboutLicenceNote =
     "MIE is free; it uses Qt under the GNU LGPL version 3.";
 const char* const kAboutOpenLicencesButton = "Open licence texts";
 const char* const kLicenceNotInstalled = "licence texts not installed";
 const char* const kLicenceOpened = "Opened licence texts folder.";
 
-std::array<NamedText, 120> all_texts() {
+std::array<NamedText, 121> all_texts() {
     return {{
         {"kProductName", kProductName},
         {"kSettingsOrg", kSettingsOrg},
@@ -258,7 +260,8 @@ std::array<NamedText, 120> all_texts() {
         {"kTrustedRefreshButton", kTrustedRefreshButton},
         {"kAboutHeading", kAboutHeading},
         {"kAboutAccountsSentence", kAboutAccountsSentence},
-        {"kAboutLinuxSentence", kAboutLinuxSentence},
+        {"kAboutScopeSentence", kAboutScopeSentence},
+        {"kAboutPreviewSentence", kAboutPreviewSentence},
         {"kAboutLicenceNote", kAboutLicenceNote},
         {"kAboutOpenLicencesButton", kAboutOpenLicencesButton},
         {"kLicenceNotInstalled", kLicenceNotInstalled},

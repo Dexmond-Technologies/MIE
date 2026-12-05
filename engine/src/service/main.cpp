@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <initializer_list>
@@ -35,6 +36,7 @@
 #include "mie/quarantine.hpp"
 #include "mie/result.hpp"
 #include "mie/version.hpp"
+#include "mie/watch_manager.hpp"
 #include "mie/worker.hpp"
 
 namespace {
@@ -160,9 +162,10 @@ const char* engine_text(EngineState state) {
     return "unavailable";
 }
 
-json status_body(const ScanEngine& engine) {
+json status_body(const ScanEngine& engine, const mie::service::WatchManager& watch) {
     const EngineState state = engine.settled();
     const bool ready = state == EngineState::Ready;
+    const mie::service::WatchStatus ws = watch.status();
     return json{
         {"ok", true},
         {"service", "mie-service"},
@@ -172,7 +175,8 @@ json status_body(const ScanEngine& engine) {
         {"pid", current_pid()},
         {"engine", engine_text(state)},
         {"engine_detail", state == EngineState::Unavailable ? engine.why_unusable : std::string()},
-        {"monitoring", false},
+        {"monitoring", ws.monitoring},
+        {"watched_folders", ws.watched_folders},
         {"rules", ready ? mie::to_string(engine.description.rules_state) : "OFF"},
         {"profile", ready ? engine.description.profile : std::string()},
         {"rules_sha256", ready ? engine.description.rules_sha256 : std::string()},
@@ -198,13 +202,7 @@ bool body_keys(const json& body, std::initializer_list<const char*> allowed, std
     return true;
 }
 
-// The "path" field: UTF-8 text, not empty, no NUL, absolute. False with an error code.
-bool path_field(const json& body, fs::path& out, std::string& error_code) {
-    if (!body.contains("path") || !body["path"].is_string()) {
-        error_code = "bad_request";
-        return false;
-    }
-    const std::string& text = body["path"].get_ref<const std::string&>();
+bool path_from_utf8_string(const std::string& text, fs::path& out, std::string& error_code) {
     if (text.empty() || text.size() > kMaxPathText || text.find('\0') != std::string::npos) {
         error_code = "bad_path";
         return false;
@@ -220,6 +218,15 @@ bool path_field(const json& body, fs::path& out, std::string& error_code) {
         return false;
     }
     return true;
+}
+
+// The "path" field: UTF-8 text, not empty, no NUL, absolute. False with an error code.
+bool path_field(const json& body, fs::path& out, std::string& error_code) {
+    if (!body.contains("path") || !body["path"].is_string()) {
+        error_code = "bad_request";
+        return false;
+    }
+    return path_from_utf8_string(body["path"].get_ref<const std::string&>(), out, error_code);
 }
 
 bool requested_path(const json& body, fs::path& out, std::string& error_code) {
@@ -343,9 +350,108 @@ json quarantine_answer(const std::string& op, const json& body, Quarantine& quar
     return json{{"ok", true}};
 }
 
+json watch_answer(const std::string& op, const json& body, mie::service::WatchManager& watch) {
+    const auto refused = [](const std::string& code, const std::string& detail = {}) {
+        json answer{{"ok", false}, {"error", code}};
+        if (!detail.empty()) answer["detail"] = mie::worker::printable(detail, 600);
+        return answer;
+    };
+    if (op == "watch.status") {
+        if (!body_keys(body, {}, {})) return refused("bad_request");
+        const mie::service::WatchStatus ws = watch.status();
+        return json{
+            {"ok", true},
+            {"monitoring", ws.monitoring},
+            {"watched_folders", ws.watched_folders},
+            {"max_watched_folders", mie::service::kMaxWatchedDirectories},
+            {"pending_events", ws.pending_events},
+            {"events_observed", ws.events_observed},
+            {"scans_dispatched", ws.scans_dispatched},
+        };
+    }
+    // watch.configure: strictly opt-in; enabled=false stops watching, enabled=true requires 1..16
+    // absolute, non-symlink existing directories.
+    if (!body_keys(body, {"enabled", "watched_folders", "debounce_ms"}, {"enabled"}) ||
+        !body["enabled"].is_boolean()) {
+        return refused("bad_request");
+    }
+    mie::service::WatchConfig cfg;
+    cfg.enabled = body["enabled"].get<bool>();
+    if (body.contains("debounce_ms")) {
+        if (!body["debounce_ms"].is_number_integer()) return refused("bad_request");
+        const std::int64_t ms = body["debounce_ms"].get<std::int64_t>();
+        if (ms < mie::service::kMinDebounceWindow.count() || ms > mie::service::kMaxDebounceWindow.count()) {
+            return refused("bad_request", "debounce_ms out of allowed range");
+        }
+        cfg.debounce_window = std::chrono::milliseconds(ms);
+    }
+    if (body.contains("watched_folders")) {
+        if (!body["watched_folders"].is_array()) return refused("bad_request");
+        const json& folders = body["watched_folders"];
+        if (folders.size() > mie::service::kMaxWatchedDirectories) {
+            return refused("refused", "watched_folders exceeds cap of " +
+                                          std::to_string(mie::service::kMaxWatchedDirectories));
+        }
+        for (const json& item : folders) {
+            if (!item.is_string()) return refused("bad_request");
+            fs::path dir;
+            std::string code;
+            if (!path_from_utf8_string(item.get_ref<const std::string&>(), dir, code)) {
+                return refused(code);
+            }
+            cfg.directories.push_back(std::move(dir));
+        }
+    }
+    std::string error;
+    if (!watch.apply(cfg, error)) {
+        return refused("refused", error);
+    }
+    const mie::service::WatchStatus ws = watch.status();
+    return json{
+        {"ok", true},
+        {"monitoring", ws.monitoring},
+        {"watched_folders", ws.watched_folders},
+    };
+}
+
+// Main-thread dispatch of debounced opt-in folder watch events through the confined worker host.
+void dispatch_watch_events(ScanEngine& engine, mie::service::WatchManager& watch) {
+    if (!engine.usable() || !watch.monitoring()) {
+        return;
+    }
+    std::vector<mie::service::WatchEvent> batch;
+    if (watch.drain_pending(batch, 4) == 0) {
+        return;
+    }
+    for (const mie::service::WatchEvent& ev : batch) {
+        if (g_stop.load()) {
+            break;
+        }
+        fs::path target;
+        std::string code;
+        if (!path_from_utf8_string(ev.absolute_path, target, code)) {
+            continue;
+        }
+        const mie::worker::JobOutcome outcome = engine.host->scan_file(target);
+        engine.host->after_delivery();
+        watch.record_scan_dispatched();
+        if (!outcome.answered) {
+            std::fprintf(stderr, "mie-service: watch(%s) %s: %s\n", mie::service::to_string(ev.kind),
+                         mie::worker::printable(ev.absolute_path).c_str(),
+                         mie::worker::printable(outcome.detail).c_str());
+        } else if (outcome.result.score > 0 || outcome.result.state != mie::ScanState::Scanned) {
+            std::fprintf(stderr, "mie-service: watch(%s) %s -> %s (score %d)\n", mie::service::to_string(ev.kind),
+                         mie::worker::printable(ev.absolute_path).c_str(),
+                         mie::worker::printable(outcome.result.verdict).c_str(), outcome.result.score);
+        }
+        advance(engine);
+    }
+}
+
 // Handles one client until it closes, sends something invalid, waits too long, or asks for
 // shutdown. One request at a time: a scan holds the channel until its answer is sent.
-void serve(mie::channel::Connection& connection, ScanEngine& engine, Quarantine& quarantine) {
+void serve(mie::channel::Connection& connection, ScanEngine& engine, Quarantine& quarantine,
+           mie::service::WatchManager& watch) {
     using mie::channel::Message;
     using mie::channel::MessageType;
     for (;;) {
@@ -365,7 +471,7 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine, Quarantine&
         if (request.op == "ping") {
             response.body = json{{"ok", true}, {"pong", true}};
         } else if (request.op == "status") {
-            response.body = status_body(engine);
+            response.body = status_body(engine, watch);
         } else if (request.op == "shutdown") {
             response.body = json{{"ok", true}, {"stopping", true}};
             g_stop.store(true);
@@ -406,6 +512,8 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine, Quarantine&
         } else if (request.op == "quarantine.list" || request.op == "quarantine.add" ||
                    request.op == "quarantine.restore" || request.op == "quarantine.delete") {
             response.body = quarantine_answer(request.op, request.body, quarantine);
+        } else if (request.op == "watch.status" || request.op == "watch.configure") {
+            response.body = watch_answer(request.op, request.body, watch);
         } else {
             response.body = json{{"ok", false}, {"error", "unknown_op"}};
         }
@@ -440,12 +548,15 @@ void serve(mie::channel::Connection& connection, ScanEngine& engine, Quarantine&
 
 void usage() {
     std::fputs("usage: mie-service [--endpoint NAME] [--data DIR] [--quarantine DIR]\n"
+               "                   [--enable-watch --watch-dir DIR ... [--watch-debounce-ms MS]]\n"
                "  NAME: socket path (Linux, macOS) or full pipe name (Windows).\n"
                "  Without --endpoint the current user's default endpoint is used.\n"
                "  DIR: the release's data folder (default: data next to this program). Its files must\n"
                "  be exactly the ones this build was made with, or the service does not start.\n"
                "  --quarantine DIR: the quarantine folder (default: the user's own, see INTERFACES.md); it\n"
                "  must be owner-only and not a link, as the default one.\n"
+               "  --enable-watch: opt in to background folder watching (OFF by default). Requires at least\n"
+               "  one --watch-dir DIR (up to 16 existing non-symlink directories).\n"
                "exit codes: 0 stopped, 2 usage or channel error, 3 already running, 5 another account\n"
                "            holds MIE's channel name, 7 the data is not this release's, 8 the program's\n"
                "            own folder cannot be found\n",
@@ -458,6 +569,8 @@ int main(int argc, char** argv) {
     std::string endpoint_name;
     fs::path data_dir;
     fs::path quarantine_dir;
+    mie::service::WatchConfig watch_config;  // enabled = false strictly by default
+    bool watch_debounce_given = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--endpoint" && i + 1 < argc) {
@@ -466,6 +579,26 @@ int main(int argc, char** argv) {
             data_dir = fs::path(argv[++i]);
         } else if (arg == "--quarantine" && i + 1 < argc) {
             quarantine_dir = fs::absolute(fs::path(argv[++i]));
+        } else if (arg == "--enable-watch") {
+            watch_config.enabled = true;
+        } else if (arg == "--watch-dir" && i + 1 < argc) {
+            watch_config.directories.push_back(fs::absolute(fs::path(argv[++i])));
+        } else if (arg == "--watch-debounce-ms" && i + 1 < argc) {
+            watch_debounce_given = true;
+            try {
+                const std::string raw = argv[++i];
+                std::size_t parsed_len = 0;
+                const long long ms = std::stoll(raw, &parsed_len);
+                if (parsed_len != raw.size() || ms < mie::service::kMinDebounceWindow.count() ||
+                    ms > mie::service::kMaxDebounceWindow.count()) {
+                    std::fputs("mie-service: --watch-debounce-ms out of allowed range\n", stderr);
+                    return kExitUsage;
+                }
+                watch_config.debounce_window = std::chrono::milliseconds(ms);
+            } catch (...) {
+                usage();
+                return kExitUsage;
+            }
         } else if (arg == "--version") {
             std::printf("mie-service %s\n", mie::kEngineVersion);
             return 0;
@@ -473,6 +606,14 @@ int main(int argc, char** argv) {
             usage();
             return kExitUsage;
         }
+    }
+    if (!watch_config.enabled && (!watch_config.directories.empty() || watch_debounce_given)) {
+        std::fputs("mie-service: folder watching is off by default; pass --enable-watch to opt in\n", stderr);
+        return kExitUsage;
+    }
+    if (watch_config.enabled && watch_config.directories.empty()) {
+        std::fputs("mie-service: --enable-watch requires at least one --watch-dir DIR\n", stderr);
+        return kExitUsage;
     }
 
     std::string error;
@@ -536,6 +677,32 @@ int main(int argc, char** argv) {
     engine.started_at = std::chrono::steady_clock::now();
     advance(engine);
 
+    // Opt-in folder watcher: strictly disabled by default unless --enable-watch + --watch-dir
+    // were explicitly provided (or opted in later via watch.configure). Never allow watching
+    // MIE's own binary/data directories or its quarantine store.
+    mie::service::WatchManager watch;
+    {
+        std::vector<fs::path> watch_excluded = quarantine.own_folders;
+        fs::path quarantine_root = quarantine.chosen;
+        if (quarantine_root.empty()) {
+            std::string ignored_quarantine_error;
+            quarantine_root = mie::quarantine::default_directory(ignored_quarantine_error);
+        }
+        if (!quarantine_root.empty()) {
+            watch_excluded.push_back(std::move(quarantine_root));
+        }
+        watch.set_excluded_directories(std::move(watch_excluded));
+    }
+    if (watch_config.enabled) {
+        std::string watch_error;
+        if (!watch.apply(watch_config, watch_error)) {
+            std::fprintf(stderr, "mie-service: cannot start opt-in folder watching: %s\n",
+                         mie::worker::printable(watch_error).c_str());
+            engine.host->shutdown();
+            return kExitUsage;
+        }
+    }
+
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
     std::puts("mie-service: listening");
@@ -565,10 +732,13 @@ int main(int argc, char** argv) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
             advance(engine);
+            dispatch_watch_events(engine, watch);
             continue;
         }
-        serve(*connection, engine, quarantine);
+        serve(*connection, engine, quarantine, watch);
+        dispatch_watch_events(engine, watch);
     }
+    watch.stop();
     engine.host->shutdown();
     std::puts("mie-service: stopped");
     return 0;

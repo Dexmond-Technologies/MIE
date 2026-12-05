@@ -1,0 +1,33 @@
+# Created using winget manifest schema 1.6.0
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: DexmondTechnologies.MIE
+PackageVersion: 1.0.1
+PackageLocale: en-US
+Publisher: Dexmond Technologies
+PublisherUrl: https://github.com/Dexmond-Technologies
+PublisherSupportUrl: https://github.com/Dexmond-Technologies/MIE/issues
+Author: Dexmond Technologies
+PackageName: Dexmond MIE
+PackageUrl: https://github.com/Dexmond-Technologies/MIE
+License: Apache-2.0
+LicenseUrl: https://github.com/Dexmond-Technologies/MIE/blob/v1.0.1/LICENSE
+Copyright: Copyright (c) 2026 Dexmond Technologies Ltd.
+ShortDescription: Local on-demand file inspection engine with confined per-file worker processes.
+Description: |-
+  Dexmond MIE checks files and reports what it finds. It scans the files and folders you ask it to scan, each file in a separate confined worker process, using YARA rules, Windows PE static inspection, Authenticode signature verification, and ZIP/TAR archive inspection. It communicates strictly over a per-user local channel with no network listener, no telemetry, and no background folder watching enabled by default.
+Moniker: mie
+Tags:
+- file-scanner
+- static-analysis
+- yara
+- pe-analysis
+- open-source
+ReleaseNotes: |-
+  Dexmond MIE v1.0.1 (commit 412abeb, UNSIGNED build).
+  - Auto-starts mie-service from mie-ui and Windows Setup.
+  - Hides the Windows background service console window.
+  - Refreshes the About panel wording.
+ReleaseNotesUrl: https://github.com/Dexmond-Technologies/MIE/releases/tag/v1.0.1
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

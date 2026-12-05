@@ -1,0 +1,25 @@
+# Created using winget manifest schema 1.6.0
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: DexmondTechnologies.MIE
+PackageVersion: 1.0.1
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.0.0
+InstallerType: inno
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+Commands:
+- mie
+ReleaseDate: 2026-12-04
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/Dexmond-Technologies/MIE/releases/download/v1.0.1/Dexmond-MIE-Setup-1.0.1-412abeb-windows-x64-UNSIGNED.exe
+  InstallerSha256: 6A99C5D1EAB763BB6C246E7190DA2B294AE29EF7A2FAEC8B529B331DF10E8523
+  ProductCode: '{8E4C7D1A-5F23-4B9E-A612-3D9E40F5C8B2}_is1'
+ManifestType: installer
+ManifestVersion: 1.6.0
