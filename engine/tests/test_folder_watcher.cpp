@@ -130,7 +130,9 @@ TEST_CASE("FolderWatcher detects create, deduplicates rapid writes, detects modi
 
     mie::service::FolderWatcherOptions opts;
     opts.enabled = true;
-    opts.debounce_window = std::chrono::milliseconds(80);
+    // Windows default timer resolution is ~15.6 ms, so 8x 5 ms sleeps take ~125 ms
+    // wall time; use a 300 ms debounce window so rapid writes always collapse into one event.
+    opts.debounce_window = std::chrono::milliseconds(300);
     mie::service::FolderWatcher watcher(opts);
 
     std::string error;
@@ -170,7 +172,7 @@ TEST_CASE("FolderWatcher detects create, deduplicates rapid writes, detects modi
         REQUIRE(got);
     }
     // Wait one extra debounce window to prove the 8 rapid writes collapsed into a single event.
-    std::this_thread::sleep_for(std::chrono::milliseconds(160));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::lock_guard<std::mutex> lock(events_mu);
         REQUIRE(events.size() == 1);
@@ -183,7 +185,7 @@ TEST_CASE("FolderWatcher detects create, deduplicates rapid writes, detects modi
 #if defined(__linux__)
     // 2. Creating a symlink inside the watched directory must NEVER emit an event.
     fs::create_symlink(external_file, dir.path / "sneaky_link.txt");
-    std::this_thread::sleep_for(std::chrono::milliseconds(180));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::lock_guard<std::mutex> lock(events_mu);
         REQUIRE(events.size() == 1);
@@ -216,7 +218,7 @@ TEST_CASE("FolderWatcher detects create, deduplicates rapid writes, detects modi
         std::ofstream out(dir.path / "after_stop.bin", std::ios::binary);
         out << "ignored";
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(160));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::lock_guard<std::mutex> lock(events_mu);
         REQUIRE(events.size() == 2);
