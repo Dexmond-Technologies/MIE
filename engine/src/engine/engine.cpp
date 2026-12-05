@@ -11,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "mie/elf_reader.hpp"
 #include "mie/entropy.hpp"
 #include "mie/hash.hpp"
 #include "mie/internal_literal.hpp"
@@ -522,6 +523,14 @@ Engine::Outcome Engine::scan_oversize(std::span<const std::uint8_t> head, std::s
                                    "Suspicious API imports: " + join(imports.suspicious_imports, ", ", 10));
             }
         }
+    } else if (options_.elf_inspection && elf::is_elf_magic(head)) {
+        const elf::Image elf_image = elf::parse(head);
+        if (elf_image.parsed) {
+            const elf::Analysis elf_analysis = elf::analyze(elf_image);
+            for (const elf::FindingSpec& f : elf_analysis.findings) {
+                scorer.add_finding(f.category, f.description, std::nullopt, f.family);
+            }
+        }
     }
 
     // String indicators on the windows: only these two are scored on this path.
@@ -614,7 +623,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     const std::span<const std::uint8_t> buffer = data.first(static_cast<std::size_t>(std::min<std::uint64_t>(data.size(), max_analysis)));
     const bool whole_file_in_buffer = buffer.size() == data.size();
 
-    // --- Executable parse (core.py:145-158) ---
+    // --- Executable parse (core.py:145-158) + bounded ELF static parse (v1.1) ---
     const bool claims_pe = is_pe_data(buffer);
     const bool starts_mz = buffer.size() >= 2 && buffer[0] == 'M' && buffer[1] == 'Z';
     pe::Image image;
@@ -624,6 +633,19 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     const bool pe_parsed = starts_mz && image.parsed;
     if (claims_pe && !pe_parsed) {
         scorer.add_finding("malformed_pe", "File has a PE signature but does not parse as PE (" + image.error + ")");
+    }
+
+    const bool claims_elf = options_.elf_inspection && !starts_mz && elf::is_elf_magic(buffer);
+    elf::Image elf_image;
+    if (claims_elf) {
+        elf_image = elf::parse(data);
+    }
+    const bool elf_parsed = claims_elf && elf_image.parsed;
+    if (claims_elf && !elf_parsed) {
+        const elf::Analysis elf_failed = elf::analyze(elf_image);
+        for (const elf::FindingSpec& f : elf_failed.findings) {
+            scorer.add_finding(f.category, f.description, std::nullopt, f.family);
+        }
     }
 
     // --- Entropy, measured here and scored after the archive scan (core.py:160-167) ---
@@ -643,7 +665,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     }
     const std::vector<std::string> packer_rules = packer_rule_names(matches);
     add_rule_findings(scorer, table_, without_packer_rules(matches), "");
-    if (!packer_rules.empty() && !pe_parsed) {
+    if (!packer_rules.empty() && !pe_parsed && !elf_parsed) {
         scorer.add_finding("packer_detected", "Packer detected: " + join(packer_rules, ", "));
     }
 
@@ -751,6 +773,13 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
                 options_.trusted_publishers.end()) {
             scorer.cap_heuristics();
             capped_by = signature.publisher;
+        }
+    } else if (elf_parsed) {
+        // --- Bounded ELF static analysis (v1.1): headers, segments, sections, RWX, PT_GNU_STACK,
+        // section entropy, and packer sections. Clean ELF binaries emit zero findings. ---
+        const elf::Analysis elf_analysis = elf::analyze(elf_image, packer_rules);
+        for (const elf::FindingSpec& f : elf_analysis.findings) {
+            scorer.add_finding(f.category, f.description, std::nullopt, f.family);
         }
     }
 
@@ -867,7 +896,7 @@ Engine::Outcome Engine::scan_core(std::span<const std::uint8_t> data, const Hash
     // --- Entropy scoring (core.py:476-503): only for a file that did not parse as an
     // executable. A fully covered archive is exempt; any other archive or compressed format
     // gets the reduced weight; everything else the full weight. ---
-    if (!pe_parsed) {
+    if (!pe_parsed && !elf_parsed) {
         const bool exempt = is_archive && outcome.has_archive && members_scanned > 0 && outcome.archive_complete;
         if (!exempt) {
             std::optional<int> weight;

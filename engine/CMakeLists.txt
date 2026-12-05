@@ -225,7 +225,7 @@ if(MIE_WITH_RULES)
   # ---- the scan pipeline: joins the parts into one scan (parity profile) -------------
   add_library(mie_engine STATIC src/engine/engine.cpp)
   target_include_directories(mie_engine PUBLIC include)
-  target_link_libraries(mie_engine PUBLIC mie_core mie_rules mie_pe_analysis mie_archive)
+  target_link_libraries(mie_engine PUBLIC mie_core mie_rules mie_pe_analysis mie_elf mie_archive)
 
   add_executable(mie-parity-run src/tools/parity_run.cpp)
   target_link_libraries(mie-parity-run PRIVATE mie_engine mie_signature)
@@ -277,7 +277,7 @@ target_include_directories(mie_quarantine PUBLIC include)
 target_link_libraries(mie_quarantine PUBLIC mie_core PRIVATE nlohmann_json::nlohmann_json)
 
 # ---- opt-in folder watcher for mie-service dispatch (Linux inotify / Win32, v1.1) --
-add_library(mie_folder_watcher STATIC src/service/folder_watcher.cpp)
+add_library(mie_folder_watcher STATIC src/service/folder_watcher.cpp src/service/watch_manager.cpp)
 target_include_directories(mie_folder_watcher PUBLIC include)
 target_link_libraries(mie_folder_watcher PRIVATE Threads::Threads)
 
@@ -285,7 +285,7 @@ if(MIE_WITH_RULES)
   # The service scans through confined workers (worker host), so it exists only with the rules
   # engine; every release and every CI test build has it. It finds mie-worker next to itself.
   add_executable(mie-service src/service/main.cpp)
-  target_link_libraries(mie-service PRIVATE mie_worker_host mie_quarantine mie_channel mie_core Threads::Threads)
+  target_link_libraries(mie-service PRIVATE mie_worker_host mie_quarantine mie_folder_watcher mie_channel mie_core Threads::Threads)
   add_dependencies(mie-service mie-worker)
 endif()
 
@@ -357,16 +357,18 @@ if(MIE_BUILD_TESTS)
     tests/test_strings_d11.cpp
     tests/test_strings_d5.cpp
     tests/test_transport.cpp
+    tests/test_watch_manager.cpp
   )
   target_link_libraries(mie_tests PRIVATE mie_core mie_channel mie_archive mie_signature mie_pe_analysis mie_elf
                         mie_folder_watcher LibLZMA::LibLZMA Catch2::Catch2WithMain Threads::Threads)
   target_compile_definitions(mie_tests PRIVATE "MIE_SCORING_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.reference.json\"")
   target_compile_definitions(mie_tests PRIVATE "MIE_STAGE1_TABLE_FILE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/scoring.stage1.json\"")
+  target_compile_definitions(mie_tests PRIVATE "MIE_STAGE1_RULES_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data/rules-stage1\"")
   target_compile_definitions(mie_tests PRIVATE "MIE_REPO_ROOT_DIR=\"${MIE_REPO_ROOT_SLASHES}\"")
   if(MIE_WITH_RULES)
     # The release loader (S3-C2) lives with the worker host, which exists only with the rules engine.
-    target_sources(mie_tests PRIVATE tests/test_release_config.cpp)
-    target_link_libraries(mie_tests PRIVATE mie_worker_host)
+    target_sources(mie_tests PRIVATE tests/test_release_config.cpp tests/test_elf_engine.cpp)
+    target_link_libraries(mie_tests PRIVATE mie_worker_host mie_engine)
   endif()
   add_test(NAME unit COMMAND mie_tests)
 

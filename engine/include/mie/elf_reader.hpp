@@ -160,11 +160,28 @@ struct Image {
     bool has_out_of_bounds_sections = false;
 };
 
+struct FindingSpec {
+    std::string category;     // Scoring table category (e.g., "wx_section", "high_entropy", "packer_detected", "anomaly")
+    std::string description;  // Human-readable indicator explanation
+    std::string family;       // Optional family override (empty = category's default family)
+};
+
+struct Analysis {
+    bool parsed = false;
+    std::string error;
+    std::vector<FindingSpec> findings;
+};
+
 // Fast prefix check for the 4-byte ELF magic (\x7fELF).
 bool is_elf_magic(std::span<const std::uint8_t> data);
 
 // Parses ELF32 or ELF64 bytes with strict bounds checking. Never throws.
 Image parse(std::span<const std::uint8_t> data);
+
+// Translates a parsed (or failed) ELF image plus any matched packer YARA rule names
+// into structured heuristic findings using the scoring table's categories and families.
+// Clean ELF binaries emit zero findings.
+Analysis analyze(const Image& image, const std::vector<std::string>& packer_rules = {});
 
 // Human-readable ELF type / machine labels.
 const char* type_name(std::uint16_t e_type);

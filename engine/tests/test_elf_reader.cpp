@@ -1,8 +1,10 @@
 // Apache License 2.0, Copyright 2026 Dexmond Technologies Ltd.
 //
 // Unit tests for mie::elf bounded static ELF64/ELF32 header and section inspection.
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -407,4 +409,90 @@ TEST_CASE("Non-ELF inputs (PE, ZIP, scripts) are rejected cleanly", "[elf]") {
     const std::vector<std::uint8_t> script_bytes(script.begin(), script.end());
     REQUIRE_FALSE(mie::elf::is_elf_magic(script_bytes));
     REQUIRE_FALSE(mie::elf::parse(script_bytes).parsed);
+}
+
+TEST_CASE("ELF heuristic analysis emits zero findings on clean ELF and transparent indicators on suspicious ELF",
+          "[elf]") {
+    // 1. Clean synthetic ELF64 -> zero findings.
+    {
+        const std::vector<PhdrSpec> phdrs{
+            PhdrSpec{mie::elf::kPtLoad, mie::elf::kPfR | mie::elf::kPfX, 0, 64},
+            PhdrSpec{mie::elf::kPtGnuStack, mie::elf::kPfR | mie::elf::kPfW, 0, 0},
+        };
+        const std::vector<SectionSpec> sections{
+            SectionSpec{".text", mie::elf::kShtProgbits, mie::elf::kShfAlloc | mie::elf::kShfExecInstr,
+                        std::vector<std::uint8_t>(512, 0x90), false, 0, 0},
+        };
+        const auto bytes = build_elf64(mie::elf::kTypeDyn, mie::elf::kMachineX86_64, phdrs, sections,
+                                       "/lib64/ld-linux-x86-64.so.2");
+        const mie::elf::Image img = mie::elf::parse(bytes);
+        REQUIRE(img.parsed);
+        const mie::elf::Analysis analysis = mie::elf::analyze(img);
+        REQUIRE(analysis.parsed);
+        REQUIRE(analysis.findings.empty());
+    }
+
+#if defined(__linux__)
+    // 2. Real system ELF binary (/usr/bin/env) -> parses cleanly with zero findings.
+    {
+        std::ifstream in("/usr/bin/env", std::ios::binary);
+        if (in.good()) {
+            const std::vector<std::uint8_t> env_bytes((std::istreambuf_iterator<char>(in)), {});
+            REQUIRE(mie::elf::is_elf_magic(env_bytes));
+            const mie::elf::Image img = mie::elf::parse(env_bytes);
+            INFO(img.error);
+            REQUIRE(img.parsed);
+            const mie::elf::Analysis analysis = mie::elf::analyze(img);
+            REQUIRE(analysis.parsed);
+            REQUIRE(analysis.findings.empty());
+        }
+    }
+#endif
+
+    // 3. Synthetic suspicious ELF64: executable stack + RWX segment + RWX section + UPX1 high-entropy packer.
+    {
+        std::vector<std::uint8_t> high_entropy_blob(512);
+        for (std::size_t i = 0; i < high_entropy_blob.size(); ++i) {
+            high_entropy_blob[i] = static_cast<std::uint8_t>(i & 0xFFu);
+        }
+        const std::vector<PhdrSpec> phdrs{
+            PhdrSpec{mie::elf::kPtLoad, mie::elf::kPfR | mie::elf::kPfW | mie::elf::kPfX, 0, 64},
+            PhdrSpec{mie::elf::kPtGnuStack, mie::elf::kPfR | mie::elf::kPfW | mie::elf::kPfX, 0, 0},
+        };
+        const std::vector<SectionSpec> sections{
+            SectionSpec{".rwx_stage", mie::elf::kShtProgbits,
+                        mie::elf::kShfAlloc | mie::elf::kShfWrite | mie::elf::kShfExecInstr,
+                        std::vector<std::uint8_t>(128, 0x90), false, 0, 0},
+            SectionSpec{"UPX1", mie::elf::kShtProgbits, mie::elf::kShfAlloc | mie::elf::kShfExecInstr,
+                        high_entropy_blob, false, 0, 0},
+        };
+        const auto bytes = build_elf64(mie::elf::kTypeExec, mie::elf::kMachineX86_64, phdrs, sections);
+        const mie::elf::Image img = mie::elf::parse(bytes);
+        REQUIRE(img.parsed);
+
+        const mie::elf::Analysis analysis = mie::elf::analyze(img);
+        REQUIRE(analysis.parsed);
+        const auto has_category = [&](std::string_view cat) {
+            return std::any_of(analysis.findings.begin(), analysis.findings.end(),
+                               [&](const mie::elf::FindingSpec& f) { return f.category == cat; });
+        };
+        REQUIRE(has_category("anomaly"));
+        REQUIRE(has_category("wx_section"));
+        REQUIRE(has_category("high_entropy"));
+        REQUIRE(has_category("packer_detected"));
+        // Heuristic ELF findings never emit critical_yara or reputation_malicious.
+        REQUIRE_FALSE(has_category("critical_yara"));
+        REQUIRE_FALSE(has_category("reputation_malicious"));
+    }
+
+    // 4. Malformed ELF (valid magic, truncated body) -> single anomaly finding.
+    {
+        const std::vector<std::uint8_t> broken{0x7Fu, 'E', 'L', 'F', mie::elf::kClass64, mie::elf::kDataLsb, 1};
+        const mie::elf::Image img = mie::elf::parse(broken);
+        REQUIRE_FALSE(img.parsed);
+        const mie::elf::Analysis analysis = mie::elf::analyze(img);
+        REQUIRE_FALSE(analysis.parsed);
+        REQUIRE(analysis.findings.size() == 1);
+        REQUIRE(analysis.findings[0].category == "anomaly");
+    }
 }

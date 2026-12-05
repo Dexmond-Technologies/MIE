@@ -323,6 +323,7 @@ std::unique_ptr<Prepared> prepare(mie::worker::Job& job) {
         options.d6_protected_eicar = prepared->table.switches.d6_protected_eicar;
         options.d14_overlay = prepared->table.switches.d14_overlay;
         options.d12_verified_certificate_only = prepared->table.switches.d12_verified_certificate_only;
+        options.elf_inspection = (prepared->table.profile != "parity");
         if (!job.roots_pem.empty() && !job.trusted_publishers_json.empty()) {
             const mie::SignatureSwitches& from = prepared->table.switches.signature;
             mie::signature::Options signature_options;

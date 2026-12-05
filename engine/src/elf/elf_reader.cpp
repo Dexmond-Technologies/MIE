@@ -462,6 +462,116 @@ Image parse(std::span<const std::uint8_t> data) {
     return img;
 }
 
+Analysis analyze(const Image& image, const std::vector<std::string>& packer_rules) {
+    Analysis out;
+    out.parsed = image.parsed;
+    out.error = image.error;
+
+    if (!image.parsed) {
+        out.findings.push_back(FindingSpec{
+            "anomaly",
+            "File has an ELF signature but does not parse as ELF (" + image.error + ")",
+            "",
+        });
+        return out;
+    }
+
+    const auto join_names = [](const std::vector<std::string>& names) {
+        std::string joined;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            if (i != 0) {
+                joined += ", ";
+            }
+            joined += names[i];
+        }
+        return joined;
+    };
+
+    const auto contains_name = [](const std::vector<std::string>& list, const std::string& target) {
+        return std::find(list.begin(), list.end(), target) != list.end();
+    };
+
+    std::vector<std::string> packer_evidence = image.packer_sections;
+    for (const std::string& rule : packer_rules) {
+        if (!contains_name(packer_evidence, rule)) {
+            packer_evidence.push_back(rule);
+        }
+    }
+    const bool packer_confirmed = !packer_evidence.empty();
+    const auto packing_family = [](bool in_packer) {
+        return in_packer ? std::string("packing") : std::string();
+    };
+
+    // High-entropy sections: sections belonging to a confirmed packer share the capped
+    // 'packing' family; standalone high-entropy sections score in the 'entropy' family.
+    for (const std::string& sec_name : image.high_entropy_sections) {
+        const bool in_packer = packer_confirmed && contains_name(image.packer_sections, sec_name);
+        out.findings.push_back(FindingSpec{
+            "high_entropy",
+            "ELF section " + sec_name + " has very high entropy (packed/encrypted?)",
+            packing_family(in_packer),
+        });
+    }
+
+    // RWX sections (SHF_WRITE | SHF_EXECINSTR): partitioned by packer ownership just like PE.
+    if (image.has_rwx_section) {
+        for (const bool in_packer : {true, false}) {
+            std::vector<std::string> names;
+            for (const std::string& sec_name : image.rwx_sections) {
+                const bool owned_by_packer = packer_confirmed && contains_name(image.packer_sections, sec_name);
+                if (owned_by_packer == in_packer) {
+                    names.push_back(sec_name);
+                }
+            }
+            if (!names.empty()) {
+                out.findings.push_back(FindingSpec{
+                    "wx_section",
+                    "ELF writable and executable section(s): " + join_names(names),
+                    packing_family(in_packer),
+                });
+            }
+        }
+    }
+
+    // RWX PT_LOAD segment (PF_W | PF_X).
+    if (image.has_rwx_segment) {
+        out.findings.push_back(FindingSpec{
+            "wx_section",
+            "ELF writable and executable PT_LOAD segment (PF_W | PF_X)",
+            packing_family(packer_confirmed),
+        });
+    }
+
+    // Executable stack (PT_GNU_STACK with PF_X).
+    if (image.has_executable_stack) {
+        out.findings.push_back(FindingSpec{
+            "anomaly",
+            "ELF executable stack (PT_GNU_STACK with PF_X)",
+            "",
+        });
+    }
+
+    // Section headers pointing outside file bounds.
+    if (image.has_out_of_bounds_sections) {
+        out.findings.push_back(FindingSpec{
+            "anomaly",
+            "ELF section header(s) extend past end of file",
+            "",
+        });
+    }
+
+    // Packer sections or packer YARA rules.
+    if (!packer_evidence.empty()) {
+        out.findings.push_back(FindingSpec{
+            "packer_detected",
+            "ELF packer detected: " + join_names(packer_evidence),
+            "",
+        });
+    }
+
+    return out;
+}
+
 const char* type_name(std::uint16_t e_type) {
     switch (e_type) {
         case kTypeNone: return "ET_NONE";
