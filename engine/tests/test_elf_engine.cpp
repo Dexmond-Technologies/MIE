@@ -207,12 +207,22 @@ TEST_CASE("Engine scan pipeline inspects ELF binaries cleanly and flags suspicio
     }
 
 #if defined(__linux__)
-    // 2. Real system binary (/usr/bin/env) -> CLEAN with 0 false-positive findings.
+    // 2. Real system binary -> CLEAN with 0 false-positive findings.
+    // Resolve canonical path because distros such as Ubuntu 26.04 symlink /usr/bin/env
+    // (rust-coreutils), while mie::io::open_regular deliberately refuses symlinks.
     {
-        const std::filesystem::path env_path("/usr/bin/env");
-        std::error_code ec;
-        if (std::filesystem::is_regular_file(env_path, ec)) {
-            const mie::ScanResult res = engine.scan_file(env_path);
+        std::filesystem::path real_elf;
+        for (const char* candidate : {"/usr/bin/dash", "/usr/bin/sed", "/usr/bin/env"}) {
+            std::error_code ec;
+            const std::filesystem::path resolved = std::filesystem::canonical(candidate, ec);
+            if (!ec && std::filesystem::symlink_status(resolved, ec).type() == std::filesystem::file_type::regular) {
+                real_elf = resolved;
+                break;
+            }
+        }
+        if (!real_elf.empty()) {
+            const mie::ScanResult res = engine.scan_file(real_elf);
+            INFO("path=" << real_elf.string() << " reason=" << res.reason);
             REQUIRE(res.state == mie::ScanState::Scanned);
             REQUIRE(res.score == 0);
             REQUIRE(res.verdict == "CLEAN");

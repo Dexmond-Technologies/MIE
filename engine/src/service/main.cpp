@@ -678,8 +678,21 @@ int main(int argc, char** argv) {
     advance(engine);
 
     // Opt-in folder watcher: strictly disabled by default unless --enable-watch + --watch-dir
-    // were explicitly provided (or opted in later via watch.configure).
+    // were explicitly provided (or opted in later via watch.configure). Never allow watching
+    // MIE's own binary/data directories or its quarantine store.
     mie::service::WatchManager watch;
+    {
+        std::vector<fs::path> watch_excluded = quarantine.own_folders;
+        fs::path quarantine_root = quarantine.chosen;
+        if (quarantine_root.empty()) {
+            std::string ignored_quarantine_error;
+            quarantine_root = mie::quarantine::default_directory(ignored_quarantine_error);
+        }
+        if (!quarantine_root.empty()) {
+            watch_excluded.push_back(std::move(quarantine_root));
+        }
+        watch.set_excluded_directories(std::move(watch_excluded));
+    }
     if (watch_config.enabled) {
         std::string watch_error;
         if (!watch.apply(watch_config, watch_error)) {

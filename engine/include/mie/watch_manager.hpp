@@ -54,6 +54,11 @@ public:
     WatchManager(WatchManager&&) = delete;
     WatchManager& operator=(WatchManager&&) = delete;
 
+    // Registers directories that must never be watched (e.g., MIE's quarantine store,
+    // binary folder, and pinned data folder). Any apply() request containing a directory
+    // equal to or inside an excluded directory is refused without altering active watches.
+    void set_excluded_directories(std::vector<std::filesystem::path> excluded);
+
     // Validates and applies `config`. On validation error, returns false with a diagnostic
     // message and leaves the previous watching state unchanged.
     bool apply(const WatchConfig& config, std::string& error);

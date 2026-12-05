@@ -145,6 +145,8 @@ struct Image {
     std::uint32_t gnu_stack_flags = 0;
     bool has_executable_stack = false;  // PT_GNU_STACK with PF_X
 
+    bool has_gnu_relro = false;  // PT_GNU_RELRO present
+
     bool has_rwx_segment = false;  // PT_LOAD with PF_W | PF_X
 
     bool has_text_section = false;

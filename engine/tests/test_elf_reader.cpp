@@ -229,6 +229,7 @@ TEST_CASE("ELF64 valid binary with PT_INTERP, non-exec PT_GNU_STACK, and .text",
     REQUIRE(img.interpreter == "/lib64/ld-linux-x86-64.so.2");
     REQUIRE(img.has_gnu_stack);
     REQUIRE_FALSE(img.has_executable_stack);
+    REQUIRE_FALSE(img.has_gnu_relro);
     REQUIRE_FALSE(img.has_rwx_segment);
     REQUIRE(img.has_text_section);
     REQUIRE_FALSE(img.has_rwx_section);
@@ -494,5 +495,55 @@ TEST_CASE("ELF heuristic analysis emits zero findings on clean ELF and transpare
         REQUIRE_FALSE(analysis.parsed);
         REQUIRE(analysis.findings.size() == 1);
         REQUIRE(analysis.findings[0].category == "anomaly");
+    }
+}
+
+TEST_CASE("ELF64 and ELF32 PT_GNU_RELRO extraction", "[elf]") {
+    // 1. ELF64 with PT_GNU_RELRO present -> has_gnu_relro == true, zero findings.
+    {
+        const std::vector<PhdrSpec> phdrs{
+            PhdrSpec{mie::elf::kPtLoad, mie::elf::kPfR | mie::elf::kPfX, 0, 64},
+            PhdrSpec{mie::elf::kPtGnuStack, mie::elf::kPfR | mie::elf::kPfW, 0, 0},
+            PhdrSpec{mie::elf::kPtGnuRelro, mie::elf::kPfR, 0, 0},
+        };
+        const std::vector<SectionSpec> sections{
+            SectionSpec{".text", mie::elf::kShtProgbits, mie::elf::kShfAlloc | mie::elf::kShfExecInstr,
+                        std::vector<std::uint8_t>(128, 0x90), false, 0, 0},
+        };
+        const auto bytes = build_elf64(mie::elf::kTypeDyn, mie::elf::kMachineX86_64, phdrs, sections);
+        const mie::elf::Image img = mie::elf::parse(bytes);
+        INFO(img.error);
+        REQUIRE(img.parsed);
+        REQUIRE(img.has_gnu_relro);
+        REQUIRE(mie::elf::analyze(img).findings.empty());
+    }
+
+    // 2. ELF32 little-endian with 1 PT_GNU_RELRO program header -> has_gnu_relro == true.
+    {
+        std::vector<std::uint8_t> buf(52 + 32, 0);
+        buf[0] = 0x7Fu;
+        buf[1] = 'E';
+        buf[2] = 'L';
+        buf[3] = 'F';
+        buf[4] = mie::elf::kClass32;
+        buf[5] = mie::elf::kDataLsb;
+        buf[6] = mie::elf::kVersionCurrent;
+        write_u16_le(buf, 16, mie::elf::kTypeDyn);
+        write_u16_le(buf, 18, mie::elf::kMachine386);
+        write_u32_le(buf, 20, 1);
+        write_u32_le(buf, 28, 52);  // e_phoff
+        write_u16_le(buf, 40, 52);  // e_ehsize
+        write_u16_le(buf, 42, 32);  // e_phentsize
+        write_u16_le(buf, 44, 1);   // e_phnum
+        // Elf32_Phdr at offset 52: p_type = PT_GNU_RELRO, p_flags = PF_R
+        write_u32_le(buf, 52 + 0, mie::elf::kPtGnuRelro);
+        write_u32_le(buf, 52 + 24, mie::elf::kPfR);
+
+        const mie::elf::Image img = mie::elf::parse(buf);
+        INFO(img.error);
+        REQUIRE(img.parsed);
+        REQUIRE_FALSE(img.is_64bit);
+        REQUIRE(img.has_gnu_relro);
+        REQUIRE(mie::elf::analyze(img).findings.empty());
     }
 }

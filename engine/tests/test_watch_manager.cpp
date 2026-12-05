@@ -212,3 +212,87 @@ TEST_CASE("WatchManager opt-in lifecycle: enable, enqueue/drain debounced events
     REQUIRE(mgr.drain_pending(post_disable, 4) == 0);
 }
 #endif
+
+TEST_CASE("WatchManager refuses quarantine and MIE internal excluded directories", "[watcher][service]") {
+    WatchTestDir root("exclusions");
+    const fs::path quarantine_dir = root.path / "quarantine";
+    const fs::path quarantine_sub = quarantine_dir / "blobs";
+    const fs::path sibling_dir = root.path / "quarantine_other";
+    const fs::path own_bin_dir = root.path / "mie_bin";
+    const fs::path own_data_dir = root.path / "mie_data";
+    const fs::path user_dir = root.path / "downloads";
+
+    REQUIRE(fs::create_directories(quarantine_sub));
+    REQUIRE(fs::create_directories(sibling_dir));
+    REQUIRE(fs::create_directories(own_bin_dir));
+    REQUIRE(fs::create_directories(own_data_dir));
+    REQUIRE(fs::create_directories(user_dir));
+
+    mie::service::WatchManager mgr;
+    mgr.set_excluded_directories({own_bin_dir, own_data_dir, quarantine_dir});
+
+    std::string error;
+
+    // 1. Exact quarantine directory is refused.
+    {
+        mie::service::WatchConfig cfg;
+        cfg.enabled = true;
+        cfg.directories.push_back(quarantine_dir);
+        REQUIRE_FALSE(mgr.apply(cfg, error));
+        REQUIRE_FALSE(error.empty());
+        REQUIRE_FALSE(mgr.monitoring());
+    }
+
+    // 2. Nested subdirectory inside quarantine directory is refused.
+    {
+        mie::service::WatchConfig cfg;
+        cfg.enabled = true;
+        cfg.directories.push_back(quarantine_sub);
+        error.clear();
+        REQUIRE_FALSE(mgr.apply(cfg, error));
+        REQUIRE_FALSE(error.empty());
+        REQUIRE_FALSE(mgr.monitoring());
+    }
+
+    // 3. MIE own binary and data directories are refused.
+    for (const fs::path& own : {own_bin_dir, own_data_dir}) {
+        mie::service::WatchConfig cfg;
+        cfg.enabled = true;
+        cfg.directories.push_back(own);
+        error.clear();
+        REQUIRE_FALSE(mgr.apply(cfg, error));
+        REQUIRE_FALSE(error.empty());
+        REQUIRE_FALSE(mgr.monitoring());
+    }
+
+#if defined(__linux__) || defined(_WIN32)
+    // 4. Sibling directory sharing a string prefix ("quarantine_other") and normal user dir are allowed.
+    {
+        mie::service::WatchConfig cfg;
+        cfg.enabled = true;
+        cfg.directories.push_back(user_dir);
+        cfg.directories.push_back(sibling_dir);
+        error.clear();
+        REQUIRE(mgr.apply(cfg, error));
+        INFO(error);
+        REQUIRE(mgr.monitoring());
+        REQUIRE(mgr.status().watched_folders.size() == 2);
+    }
+
+    // 5. Rejected excluded-directory update preserves the existing active watch state unchanged.
+    {
+        mie::service::WatchConfig cfg;
+        cfg.enabled = true;
+        cfg.directories.push_back(user_dir);
+        cfg.directories.push_back(quarantine_dir);
+        error.clear();
+        REQUIRE_FALSE(mgr.apply(cfg, error));
+        REQUIRE_FALSE(error.empty());
+        REQUIRE(mgr.monitoring());
+        REQUIRE(mgr.status().watched_folders.size() == 2);
+    }
+
+    mgr.stop();
+    REQUIRE_FALSE(mgr.monitoring());
+#endif
+}

@@ -6,19 +6,90 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace mie::service {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+fs::path path_from_utf8(std::string_view text) {
+    std::u8string utf8;
+    utf8.reserve(text.size());
+    for (const char c : text) {
+        utf8.push_back(static_cast<char8_t>(c));
+    }
+    return fs::path(utf8);
+}
+
+fs::path normalize_for_exclusion(const fs::path& input) {
+    if (input.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    fs::path resolved = fs::weakly_canonical(input, ec);
+    if (ec || resolved.empty()) {
+        ec.clear();
+        resolved = input.is_absolute() ? input : fs::absolute(input, ec);
+        if (ec || resolved.empty()) {
+            return {};
+        }
+        resolved = resolved.lexically_normal();
+    }
+    return resolved;
+}
+
+bool is_same_or_inside(const fs::path& candidate, const fs::path& excluded) {
+    const fs::path p = normalize_for_exclusion(candidate);
+    const fs::path f = normalize_for_exclusion(excluded);
+    if (p.empty() || f.empty()) {
+        return false;
+    }
+    auto pi = p.begin();
+    for (auto fi = f.begin(); fi != f.end(); ++fi) {
+        if (fi->empty()) {
+            continue;
+        }
+        while (pi != p.end() && pi->empty()) {
+            ++pi;
+        }
+        if (pi == p.end()) {
+            return false;
+        }
+#ifdef _WIN32
+        if (::CompareStringOrdinal(fi->c_str(), -1, pi->c_str(), -1, TRUE) != CSTR_EQUAL) {
+            return false;
+        }
+#else
+        if (*fi != *pi) {
+            return false;
+        }
+#endif
+        ++pi;
+    }
+    return true;
+}
+
+}  // namespace
 
 struct WatchManager::Impl {
     mutable std::mutex control_mutex;
     bool enabled = false;
     std::unique_ptr<FolderWatcher> watcher;
+    std::vector<fs::path> excluded_directories;
 
     mutable std::mutex queue_mutex;
     std::deque<WatchEvent> pending_queue;
@@ -69,6 +140,18 @@ WatchManager::~WatchManager() {
     stop();
 }
 
+void WatchManager::set_excluded_directories(std::vector<std::filesystem::path> excluded) {
+    std::vector<fs::path> filtered;
+    filtered.reserve(excluded.size());
+    for (fs::path& dir : excluded) {
+        if (!dir.empty()) {
+            filtered.push_back(std::move(dir));
+        }
+    }
+    std::lock_guard<std::mutex> lock(impl_->control_mutex);
+    impl_->excluded_directories = std::move(filtered);
+}
+
 bool WatchManager::apply(const WatchConfig& config, std::string& error) {
     if (config.debounce_window < kMinDebounceWindow || config.debounce_window > kMaxDebounceWindow) {
         error = "watch debounce window must be between " + std::to_string(kMinDebounceWindow.count()) + " and " +
@@ -107,6 +190,12 @@ bool WatchManager::apply(const WatchConfig& config, std::string& error) {
         return false;
     }
 
+    std::vector<fs::path> excluded;
+    {
+        std::lock_guard<std::mutex> lock(impl_->control_mutex);
+        excluded = impl_->excluded_directories;
+    }
+
     // Validate all directories on a fresh candidate BEFORE touching any currently running watcher.
     FolderWatcherOptions opts;
     opts.enabled = true;
@@ -114,8 +203,23 @@ bool WatchManager::apply(const WatchConfig& config, std::string& error) {
     opts.debounce_window = config.debounce_window;
     auto candidate = std::make_unique<FolderWatcher>(opts);
     for (const std::filesystem::path& dir : config.directories) {
+        for (const fs::path& blocked : excluded) {
+            if (is_same_or_inside(dir, blocked)) {
+                error = "refusing to watch excluded MIE internal or quarantine directory";
+                return false;
+            }
+        }
         if (!candidate->add_directory(dir, error)) {
             return false;
+        }
+    }
+    for (const std::string& normalized_utf8 : candidate->watched_directories()) {
+        const fs::path normalized_dir = path_from_utf8(normalized_utf8);
+        for (const fs::path& blocked : excluded) {
+            if (is_same_or_inside(normalized_dir, blocked)) {
+                error = "refusing to watch excluded MIE internal or quarantine directory";
+                return false;
+            }
         }
     }
 

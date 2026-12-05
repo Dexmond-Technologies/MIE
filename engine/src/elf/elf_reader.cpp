@@ -333,6 +333,8 @@ Image parse(std::span<const std::uint8_t> data) {
                 if ((ph.flags & kPfX) != 0) {
                     img.has_executable_stack = true;
                 }
+            } else if (ph.type == kPtGnuRelro) {
+                img.has_gnu_relro = true;
             } else if (ph.type == kPtLoad) {
                 if ((ph.flags & (kPfW | kPfX)) == (kPfW | kPfX)) {
                     img.has_rwx_segment = true;
