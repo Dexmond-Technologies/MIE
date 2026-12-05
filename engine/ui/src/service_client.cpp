@@ -41,12 +41,13 @@ bool parse_status_body(const nlohmann::json& body, ServiceStatusData& out) {
     // Every field in status must be known. Optional, each a string when present: "note" (the week 0
     // skeleton), since S4 "engine_detail" and "reputation_sha256", and since S5
     // "trusted_publishers_sha256" and "signature_check" (engine/docs/INTERFACES.md).
+    // Since v1.1, "watched_folders" is an optional array of <= 16 UTF-8 strings (empty when off).
     const std::initializer_list<const char*> optional_strings = {
         "note", "engine_detail", "reputation_sha256", "trusted_publishers_sha256", "signature_check"
     };
     for (auto it = body.begin(); it != body.end(); ++it) {
         const std::string& k = it.key();
-        bool allowed = false;
+        bool allowed = (k == "watched_folders");
         for (const char* req : required) {
             if (k == req) {
                 allowed = true;
@@ -66,6 +67,20 @@ bool parse_status_body(const nlohmann::json& body, ServiceStatusData& out) {
     for (const char* opt : optional_strings) {
         if (body.contains(opt) && !body.at(opt).is_string()) {
             return false;
+        }
+    }
+    std::vector<std::string> watched_folders;
+    if (body.contains("watched_folders")) {
+        const nlohmann::json& wf = body.at("watched_folders");
+        if (!wf.is_array() || wf.size() > 16u) {
+            return false;
+        }
+        watched_folders.reserve(wf.size());
+        for (const nlohmann::json& entry : wf) {
+            if (!entry.is_string()) {
+                return false;
+            }
+            watched_folders.push_back(entry.get<std::string>());
         }
     }
     if (!body.at("ok").is_boolean() || !body.at("ok").get<bool>()) {
@@ -116,6 +131,7 @@ bool parse_status_body(const nlohmann::json& body, ServiceStatusData& out) {
     out.version = body.at("version").get<std::string>();
     out.engine = body.at("engine").get<std::string>();
     out.monitoring = body.at("monitoring").get<bool>();
+    out.watched_folders = std::move(watched_folders);
     out.rules = rules_state;
     out.profile = body.at("profile").get<std::string>();
     out.rules_sha256 = body.at("rules_sha256").get<std::string>();

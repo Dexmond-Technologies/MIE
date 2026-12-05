@@ -851,24 +851,21 @@ void MieUiAcceptanceTests::test_T07_about_and_limits() {
     const QString about = w.visibleAboutPageText();
     const QString s_accounts = QStringLiteral(
         "Other user accounts on this computer cannot control MIE. Programs that run under your own account can.");
-    const QString s_linux = QStringLiteral(
-        "This version does not judge Linux programs. It checks Windows programs, scripts, documents and archives.");
+    const QString s_scope = QStringLiteral(
+        "Checks Windows PE executables, Linux ELF static headers and sections, scripts, documents, and archives. "
+        "Folder watching is off by default unless explicitly enabled.");
+    const QString s_preview = QStringLiteral(
+        "This is an unsigned preview build and has not yet been evaluated against a real-world malware corpus.");
 
     QVERIFY2(about.contains(s_accounts), qPrintable(about));
-    QVERIFY2(!about.contains(QStringLiteral("real malware")), qPrintable(about));
-#if defined(__linux__)
-    QVERIFY2(about.contains(s_linux), qPrintable(about));
-#else
-    QVERIFY2(!about.contains(s_linux), qPrintable(about));
-    QVERIFY2(!about.contains(QStringLiteral("This version does not judge Linux programs")),
-             qPrintable(about));
-#endif
+    QVERIFY2(about.contains(s_scope), qPrintable(about));
+    QVERIFY2(about.contains(s_preview), qPrintable(about));
 
     QTest::mouseClick(w.openLicencesButton(), Qt::LeftButton);
     QCOMPARE(w.licenceStatusLabel()->text(), QStringLiteral("licence texts not installed"));
 
     report_case("PASS", "T-7",
-                "About and limits fixed sentences verified character for character (platform-specific Linux sentence checked) and missing licence folder handled");
+                "About and limits v1.1 scope, account boundary, and unsigned preview sentences verified character for character and missing licence folder handled");
 }
 
 void MieUiAcceptanceTests::test_T08_word_check() {

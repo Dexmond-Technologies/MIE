@@ -32,6 +32,7 @@ struct ServiceStatusData {
     std::string version;
     std::string engine;
     bool monitoring = false;
+    std::vector<std::string> watched_folders;
     mie::RulesState rules = mie::RulesState::Off;
     std::string profile;
     std::string rules_sha256;
