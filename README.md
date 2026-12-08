@@ -43,6 +43,8 @@ MIE is a free, open-source, on-demand local file scanner for Windows and Linux b
 - **Windows:** Per-user Inno Setup installer (`%LOCALAPPDATA%\Programs\Dexmond MIE`, no administrator elevation required). Sign-in autostart is an optional per-user task during installation. User data is stored in `%LOCALAPPDATA%\DexmondMIE` and kept by default on uninstall.
 - **Linux (`.deb`):** Installs into `/opt/dexmond-mie` with `/usr/bin/mie` (and `/usr/bin/mie-ui` when UI is included). Sign-in autostart is opt-in per user via `/opt/dexmond-mie/mie-autostart --enable` (disable with `--disable`). User data lives in `~/.local/share/dexmond-mie` and is untouched by package removal or purge.
 - **Linux (`.tar.gz`):** Portable archive runnable directly as a regular user without root privileges.
+- **Docker (multi-stage minimal image):** Build locally with `docker build -t dexmond/mie:1.1.0 .` and scan a mounted read-only directory with `docker run --rm -v "$PWD:/scan:ro" dexmond/mie:1.1.0 scan /scan` (runs as unprivileged user `mie` with the confined per-file worker).
+- **Homebrew (Linuxbrew formula template):** `packaging/homebrew/mie.rb` builds MIE `v1.1.0` with pinned YARA `4.5.1` and SHA-256-verified stage-1 rules.
 
 ## Testing with EICAR
 

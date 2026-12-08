@@ -1,0 +1,13 @@
+.git
+.github
+.review
+.venv
+venv
+build
+build-*
+__pycache__
+*.pyc
+quarantine
+*.deb
+*.tar.gz
+*.exe
