@@ -135,7 +135,7 @@ def main():
     for guard in pins.get('vulnerability_guards', []):
         used = []
         allowed_only_in = guard.get('allowed_only_in', {})
-        for folder in ('src', 'include', 'fuzz', 'tests'):
+        for folder in ('src', 'include', 'fuzz', 'tests', 'ui'):
             for root, _, names in os.walk(os.path.join(engine_dir, folder)):
                 for name in names:
                     if not name.endswith(('.cpp', '.hpp', '.h', '.c')):
