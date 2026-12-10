@@ -136,7 +136,7 @@ const char* const kAboutAccountsSentence =
 const char* const kAboutScopeSentence =
     "Checks Windows PE executables, Linux ELF static headers and sections, scripts, documents, and archives. Folder watching is off by default unless explicitly enabled.";
 const char* const kAboutPreviewSentence =
-    "Unsigned pre-release build (v1.1.0-rc1). Verify published SHA256SUMS before installing.";
+    "Unsigned release build (v1.1.1). Verify published SHA256SUMS before installing.";
 const char* const kAboutLicenceNote =
     "MIE is free; it uses Qt under the GNU LGPL version 3.";
 const char* const kAboutOpenLicencesButton = "Open licence texts";
