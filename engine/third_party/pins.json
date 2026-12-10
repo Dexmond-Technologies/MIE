@@ -96,6 +96,21 @@
         "this record only: any other advisory fails the check",
         "zlib is maintained: move the pin to a fixed zlib as soon as the dependency set offers one, checked at each release candidate at the latest; an overlay port is not required now"
       ]
+    },
+    {
+      "id": "CVE-2026-142639",
+      "library": "yara",
+      "version": "4.5.1",
+      "accepted_by": "r-01 (reviewer), board B-6420",
+      "date": "2026-12-10",
+      "reason": "Not reachable from untrusted input in the shipped programs (mie, mie-service, mie-worker, mie-ui). Unlike CVE-2026-88341, the vulnerable path (compiling rule text) IS used, on purpose, so the safety rests on where the rule text comes from: yr_compiler_add_string has one call site (src/rules/rules_yara.cpp, compile()); the worker compiles only the rule text of the job, which comes only from the host's Config; in the shipped programs that Config is built only by load_release_config, which checks the SHA-256 of exactly those bytes against the pins built into the program and refuses any changed or unpinned file before the host gets it; the worker's channel is anonymous; no service request carries rule text, a rules path or a data path; the programs that read a free rules folder (mie-probe, mie-parity-run, mie-worker-run) are never shipped.",
+      "conditions": [
+        "c1: the guard stays for good: yr_compiler_add_string is called only in engine/src/rules/rules_yara.cpp; yr_compiler_add_file, yr_compiler_add_fd and yr_compiler_add_bytes are called nowhere",
+        "c2: in the shipped programs, rule text reaches the compiler only through a Config built by load_release_config, with the pin check before the host gets it; no service request may carry rule text, a rules path or a data path",
+        "c3: check_worker_and_no_forbidden_programs stays an allow-list and keeps running on the stage, the installed tree and the packages, so mie-probe, mie-parity-run and mie-worker-run are never shipped",
+        "c4: this record only: any other advisory fails the check; re-check at each release candidate; move to a fixed YARA when a vcpkg pin offers one, as a numbered difference that must still pass rules parity",
+        "c5: kept from CVE-2026-88341: a rule 'include' is not followed; the shipped rule folder is not writable by an ordinary user after install"
+      ]
     }
   ],
   "vulnerability_guards": [
@@ -146,6 +161,23 @@
         "compressBound"
       ],
       "status": "ACCEPTED AS NOT REACHABLE by r-01, board B-3627, 2026-11-23; the guard stays for good."
+    },
+    {
+      "id": "CVE-2026-142639",
+      "library": "yara",
+      "what": "Stack exhaustion in YARA's textual rule compilation through unbounded recursion of the rule's syntax tree (the OSV title, read by vuln_check in CI on 2026-12-10; the advisory's text beyond its title was not read).",
+      "why_guarded": "Rule text may reach the compiler only through the one call site in src/rules/rules_yara.cpp, which compiles only the pinned rule files of the release; no other compile entry point is used.",
+      "forbidden_symbols": [
+        "yr_compiler_add_file",
+        "yr_compiler_add_fd",
+        "yr_compiler_add_bytes"
+      ],
+      "allowed_only_in": {
+        "yr_compiler_add_string": [
+          "src/rules/rules_yara.cpp"
+        ]
+      },
+      "status": "ACCEPTED AS NOT REACHABLE by r-01, board B-6420, 2026-12-10; the guard stays for good."
     }
   ]
 }

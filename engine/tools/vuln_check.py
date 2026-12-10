@@ -128,10 +128,13 @@ def main():
 
     # Guards: for a vulnerability that concerns a part of a library the engine must never use,
     # the engine's sources are searched for the calls that would reach it. A guard is checked
-    # whether or not the vulnerability has been accepted.
+    # whether or not the vulnerability has been accepted. "forbidden_symbols" may be called nowhere;
+    # "allowed_only_in" maps a symbol to the only source files (relative to engine/, with "/")
+    # that may call it.
     engine_dir = os.path.dirname(HERE)
     for guard in pins.get('vulnerability_guards', []):
         used = []
+        allowed_only_in = guard.get('allowed_only_in', {})
         for folder in ('src', 'include', 'fuzz', 'tests'):
             for root, _, names in os.walk(os.path.join(engine_dir, folder)):
                 for name in names:
@@ -139,15 +142,21 @@ def main():
                         continue
                     with open(os.path.join(root, name), encoding='utf-8', errors='replace') as f:
                         text = f.read()
+                    relative = os.path.relpath(os.path.join(root, name), engine_dir).replace(os.sep, '/')
                     for symbol in guard['forbidden_symbols']:
                         if re.search(r'(?<![A-Za-z0-9_])' + re.escape(symbol) + r'\(', text):
-                            used.append(f'{os.path.relpath(os.path.join(root, name), engine_dir)}: {symbol}')
+                            used.append(f'{relative}: {symbol}')
+                    for symbol, places in allowed_only_in.items():
+                        if relative not in places and re.search(r'(?<![A-Za-z0-9_])' + re.escape(symbol) + r'\(', text):
+                            used.append(f'{relative}: {symbol} (allowed only in {places})')
         state = 'accepted' if guard['id'] in accepted else 'NOT ACCEPTED'
         if used:
             print(f"FAIL  guard {guard['id']} ({state}): the engine calls {used}")
             failed = True
         else:
-            print(f"guard {guard['id']} ({state}): none of {guard['forbidden_symbols']} is called anywhere in the engine")
+            only = ''.join(f'; {symbol} is called only in {places}' for symbol, places in allowed_only_in.items())
+            print(f"guard {guard['id']} ({state}): none of {guard['forbidden_symbols']} is called anywhere in the engine"
+                  f"{only}")
 
     print('RESULT:', 'FAIL' if failed else 'PASS')
     return 1 if failed else 0
