@@ -13,7 +13,7 @@ const char* const kCliUsage = "usage: mie-ui [--endpoint NAME]";
 
 const char* const kHeaderBrand = "DEXMOND MIE";
 const char* const kHeaderSubtitle = "Malware Inspection Engine";
-const char* const kHeaderVersionDefault = "V1.1.0";
+const char* const kHeaderVersionDefault = "V1.1.1";
 const char* const kHeaderEngineOffline = "Engine: offline";
 const char* const kPanelInspectionTitle = "FILE INSPECTION WORKSPACE";
 const char* const kPanelResultsTitle = "INSPECTION RESULTS";

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(mie_ui VERSION 1.1.0 LANGUAGES CXX)
+project(mie_ui VERSION 1.1.1 LANGUAGES CXX)
 
 # Standalone or subdirectory CMake project for mie-ui (Qt 6.8.3 dynamic linking).
 
