@@ -108,7 +108,7 @@
         "c1: the guard stays for good: yr_compiler_add_string is called only in engine/src/rules/rules_yara.cpp; yr_compiler_add_file, yr_compiler_add_fd and yr_compiler_add_bytes are called nowhere",
         "c2: in the shipped programs, rule text reaches the compiler only through a Config built by load_release_config, with the pin check before the host gets it; no service request may carry rule text, a rules path or a data path",
         "c3: check_worker_and_no_forbidden_programs stays an allow-list and keeps running on the stage, the installed tree and the packages, so mie-probe, mie-parity-run and mie-worker-run are never shipped",
-        "c4: this record only: any other advisory fails the check; re-check at each release candidate; move to a fixed YARA when a vcpkg pin offers one, as a numbered difference that must still pass rules parity",
+        "c4: this record only: any other advisory fails the check; a fixed YARA exists (4.6.0; fix 034623f551bf2c9984bbd88329a271c3cef19e48, OSV, read 2026-12-10): move engine/vcpkg-ports/yara and the parity reference to it in the next release, as a numbered difference that must pass rules parity; re-check at each release candidate",
         "c5: kept from CVE-2026-88341: a rule 'include' is not followed; the shipped rule folder is not writable by an ordinary user after install"
       ]
     }
