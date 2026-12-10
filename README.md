@@ -12,7 +12,7 @@ Dexmond MIE checks files and reports what it finds. It has not been tested again
 
 MIE is a free, open-source, on-demand local file scanner for Windows and Linux built in C++20:
 
-- **Per-file confined worker (`mie-worker`)** — MIE scans the files and folders you ask it to scan, each file in a separate program. It does not watch folders and does not scan anything on its own.
+- **Per-file confined worker (`mie-worker`)** — MIE scans the files and folders you ask it to scan, each file in a separate program. Optional non-recursive folder watching is **off by default** and only watches folders you explicitly configure (never quarantine or MIE's own data).
 - **Per-user local background service (`mie-service`)** — Communicates strictly over a per-user local channel (Windows named pipe / Linux Unix domain socket) with no network listener, no telemetry, and no auto-updater.
 - **Command-line tool (`mie`) and Qt 6 desktop window (`mie-ui`)** — Scan files and folders, view structured findings (engine version, profile, rule-set state), and move flagged files into or restore/delete them from quarantine with explicit confirmation.
 - **Qt 6 LGPLv3 dynamic linking** — When the graphical window (`mie-ui`) is included, the Qt 6 libraries (`QtCore`, `QtGui`, `QtWidgets`, and the platform plugin) are shipped as separate replaceable shared library files accompanied by `LGPL-3.0.txt`, `GPL-3.0.txt`, `QT-LGPL-NOTICE.txt`, and `QT-SOURCE-OFFER.txt`.
@@ -22,15 +22,16 @@ MIE is a free, open-source, on-demand local file scanner for Windows and Linux b
 - **Hashes & known-hash list** — MD5, SHA-1, SHA-256 against the pinned `data/reputation.json` list (which ships with the two EICAR test-file digests).
 - **YARA rules** — Shipped stage-1 rule set (`engine/data/rules-stage1/`), pinned by SHA-256 at build time.
 - **Windows PE analysis** — PE header, section entropy, overlay detection, suspicious import chains, and Authenticode signature verification (with an agreeing second check: `WinVerifyTrust` on Windows, OpenSSL `PKCS7_verify` against pinned roots on Linux).
+- **Linux ELF static inspection** — Static ELF32/ELF64 header, program/section bounds, W^X (`RWX`) segments/sections, `PT_GNU_STACK` / `PT_GNU_RELRO`, section entropy, and known packer section indicators (enabled by default).
 - **Archives** — Inspects `.zip` and `.tar` (including `.tgz` / `.tar.gz` / `.tar.bz2` / `.tar.xz`) with path-traversal checks and size/member/depth limits.
 - **Quarantine** — Explicit user confirmation is required to quarantine, restore, or permanently delete a file. Stored bytes are owner-only and restored byte-identically without overwriting existing files or following symlinks/junctions.
 
 ## Limits (read before relying on it)
 
-- **Detection of real malware has not been measured.** MIE has been tested only with the harmless EICAR test files, synthetic samples, and benign corpora.
+- **Detection of real malware has not been measured.** MIE has been tested only with the harmless EICAR test files and synthetic test samples.
 - **Account boundary:** Other user accounts on this computer cannot control MIE. Programs that run under your own account can.
-- **Linux scope:** This version does not judge Linux programs. It checks Windows programs, scripts, documents and archives.
-- **No folder watching or on-access blocking:** MIE scans the files and folders you ask it to scan, each file in a separate program. It does not watch folders and does not scan anything on its own. It does not replace your regular OS security software (for example Microsoft Defender).
+- **Linux scope:** Static ELF header and section inspection is enabled by default alongside Windows PE, scripts, documents, and archives; MIE does not perform dynamic execution or runtime behavioral blocking on Linux programs.
+- **Opt-in folder watching only (no on-access blocking):** Folder watching is off by default and non-recursive; when enabled it only dispatches scans (never auto-quarantines, moves, or deletes). MIE does not replace your regular OS security software (for example Microsoft Defender).
 - **Unopened container formats:** Archives and containers outside ZIP and TAR (including 7z, RAR, ISO, CAB, MSI, OLE/Office legacy containers, PDF, LNK, and disk images) are named and reported as `not_fully_scanned`; their contents are not unpacked.
 - **Certificate revocation:**
   - Windows: online revocation of signing certificates is not checked. Windows' own list of distrusted certificates is consulted. A certificate that you have marked as distrusted for your own account only is not seen by MIE's signature check.
