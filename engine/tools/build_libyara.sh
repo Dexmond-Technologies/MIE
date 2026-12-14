@@ -10,8 +10,11 @@
 #
 # How each build differs from the shipped one (vcpkg: static, the default compiler, Release):
 #   shared: BUILD_SHARED_LIBS=ON. Nothing else.
-#   fuzz:   clang; -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined,fuzzer-no-link; no -DNDEBUG,
-#           so YARA's own assert()s are live.
+#   fuzz:   clang; -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined,fuzzer-no-link
+#           -fno-sanitize-recover=undefined (as MIE's own fuzz targets); no -DNDEBUG, so YARA's own assert()s are
+#           live. Give it the shipped build's OpenSSL through OPENSSL_ROOT_DIR (CI: vcpkg's).
+#   shared: finds the system OpenSSL unless OPENSSL_ROOT_DIR says otherwise (the shipped build links vcpkg's);
+#           libcrypto serves YARA's hash and pe modules, which MIE's rules do not import.
 # Modules: MIE's manifest feature "rules" depends on plain "yara", and the port has no default features, so the
 # cuckoo and dotnet modules are off in the shipped build; they are off here too (not passed). Each build prints
 # the compile definitions it used, which must be exactly -DHAVE_LIBCRYPTO -DUSE_LINUX_PROC -DHASH_MODULE.
@@ -61,7 +64,7 @@ common=(-S "$src" -B "$build" -DDISABLE_INSTALL_TOOLS=ON -DCMAKE_EXPORT_COMPILE_
 if [ "$mode" = shared ]; then
     cmake "${common[@]}" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
 else
-    flags="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined,fuzzer-no-link"
+    flags="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=undefined"
     CC=clang cmake "${common[@]}" -DCMAKE_BUILD_TYPE=None -DBUILD_SHARED_LIBS=OFF \
         "-DCMAKE_C_FLAGS=$flags" -DCMAKE_POSITION_INDEPENDENT_CODE=ON
 fi
@@ -78,7 +81,10 @@ if [ "$mode" = shared ]; then expected="-DHASH_MODULE -DHAVE_LIBCRYPTO -DNDEBUG 
 [ "$defines" = "$expected" ] || { echo "unexpected definitions (expected: $expected)" >&2; exit 1; }
 
 [ -f "$prefix/include/yara.h" ] && [ -f "$prefix/include/yara/libyara.h" ] || { echo "headers not installed" >&2; exit 1; }
-diff -r "$src/libyara/include" "$prefix/include" > /dev/null || { echo "installed headers differ from the source" >&2; exit 1; }
+# The port installs libyara/include without its tlshc folder (PATTERN "tlshc" EXCLUDE); everything else must
+# be the archive's.
+diff -r -x tlshc "$src/libyara/include" "$prefix/include" > /dev/null || { echo "installed headers differ from the source" >&2; exit 1; }
+echo "installed headers: the archive's libyara/include, without tlshc (as the port installs them)"
 libdir="$prefix/lib"; [ -d "$libdir" ] || libdir="$prefix/lib64"
 if [ "$mode" = shared ]; then
     lib=$(find "$libdir" -maxdepth 1 -name 'liblibyara.so*' -type f | head -1)

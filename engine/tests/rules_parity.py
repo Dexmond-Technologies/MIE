@@ -34,6 +34,7 @@ import sys
 import tempfile
 
 PROBE, REPO = sys.argv[1], os.path.abspath(sys.argv[2])
+sys.path.insert(0, REPO)
 REFERENCE_ONLY = PROBE == '--reference-only'
 LINUX = sys.platform.startswith('linux')
 REFERENCE_OUT = os.environ.get('MIE_RULES_REFERENCE_OUT', '')
@@ -156,6 +157,20 @@ def main():
             print(f"reference: YARA library {table.get('yara_library')} (from the table)")
             check(f'the reference table names YARA {expected}', table.get('yara_library') == expected,
                   f"({table.get('yara_library')})")
+            # As in set_s_parity: the set's generator packs some zip files with the zlib of the Python that
+            # runs it, so a file generated here with other bytes is replaced by the Linux job's copy
+            # (MIE_SET_S_REFERENCE/files) when that copy has the bytes the reference saw.
+            linux_files = os.path.join(os.environ.get('MIE_SET_S_REFERENCE', ''), 'files')
+            replaced = []
+            for name, entry in sorted(table['files'].items()):
+                local = os.path.join(files_dir, name)
+                if not os.path.isfile(local) or file_sha256(local) == entry['sha256']:
+                    continue
+                linux_copy = os.path.join(linux_files, name)
+                if os.path.isfile(linux_copy) and file_sha256(linux_copy) == entry['sha256']:
+                    shutil.copyfile(linux_copy, local)
+                    replaced.append(name)
+            print(f'files generated with other bytes here and replaced by the Linux copy: {len(replaced)} {replaced}')
         else:
             try:
                 import yara
