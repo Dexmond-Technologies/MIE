@@ -698,10 +698,21 @@ def engine_part(ref, inputs, tmp, roots_path, pinned, policy):
     shutil.copytree(os.path.join(REPO, 'rules'), rules_copy)
     rep_copy = os.path.join(work, 'reputation.json')
     shutil.copy(os.path.join(REPO, 'data', 'reputation.json'), rep_copy)
+    # The reference's rules state for this part, printed once (reviewer's ruling W1, 2026-12-14): the Windows
+    # job has no reference build of yara-python, so there the reference engine runs with its rules OFF
+    # ("YARA-OFF"); on Linux it runs with the reference YARA 4.6.0 binding. The question asked here (does
+    # 'invalid' score like 'unavailable' and 'unsigned'?) compares the reference with itself either way.
+    printed = []
 
     def scan(name, verifier):
         engine = Engine(rules_dir=rules_copy, reputation_db=rep_copy, use_reputation=False, auto_evolution=False,
                         signature_verifier=verifier, trusted_publishers=policy['publishers'])
+        if not printed:
+            printed.append(True)
+            yara_module = sys.modules.get('yara')
+            print(f"engine part: the reference engine's rules state is {engine.yara_engine.status} on {sys.platform} "
+                  f"(YARA library {getattr(yara_module, 'YARA_VERSION', 'none: yara-python is not installed')})"
+                  + ('; YARA-OFF here, as ruled (W1)' if engine.yara_engine.status == 'YARA-OFF' else ''))
         # A new folder for every scan, the same file name: on Windows the reference keeps a
         # scanned executable open, so the same path cannot be written a second time.
         folder = tempfile.mkdtemp(prefix='scan-', dir=work)
