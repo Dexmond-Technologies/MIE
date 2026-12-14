@@ -161,7 +161,7 @@ if(MIE_FUZZ_ONLY)
     message(STATUS "fuzz_rules_scan: libyara ${MIE_FUZZ_LIBYARA}, YARA ${mie_fuzz_yara_version}, "
                    "rules ${MIE_SHIPPED_RULES}, MAX_SCAN_BYTES ${mie_fuzz_max_scan}, OVERSIZE_WINDOW_BYTES ${mie_fuzz_window}")
     add_executable(fuzz_rules_scan fuzz/fuzz_rules_scan.cpp src/rules/rules_yara.cpp src/core/rule_sources.cpp
-      src/core/hash.cpp src/core/data_pins.cpp)
+      src/core/hash.cpp src/core/data_pins.cpp src/core/io_common.cpp src/core/io_posix.cpp)
     target_include_directories(fuzz_rules_scan PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(fuzz_rules_scan PRIVATE
       "MIE_FUZZ_RULES_DIR=\"${MIE_REPO_ROOT_SLASHES}/${MIE_SHIPPED_RULES}\""
