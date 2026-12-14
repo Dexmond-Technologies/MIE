@@ -78,20 +78,6 @@
   },
   "accepted_vulnerabilities": [
     {
-      "id": "CVE-2026-88341",
-      "library": "yara",
-      "version": "4.5.1",
-      "accepted_by": "r-01 (reviewer), board B-3616",
-      "date": "2026-11-23",
-      "reason": "Not reachable: the flaw is in loading compiled-rules files, which the engine never does. The engine's calls into YARA are: yr_initialize, yr_compiler_create, yr_compiler_set_callback, yr_compiler_set_include_callback, yr_compiler_add_string, yr_compiler_get_rules, yr_compiler_destroy, yr_rule_metas_foreach, yr_rules_scan_mem, yr_rules_destroy.",
-      "conditions": [
-        "the guard against yr_rules_load, yr_rules_load_stream, yr_rules_save and yr_rules_save_stream stays for good",
-        "this record only: any other advisory fails the check",
-        "rules enter only as the shipped source files; a rule 'include' is not followed; the shipped rule folder is not writable by an ordinary user after install (shown in the install test)",
-        "re-check at each release candidate; a move to a fixed YARA release that still passes rules parity is a numbered difference"
-      ]
-    },
-    {
       "id": "CVE-2026-85091",
       "library": "zlib",
       "version": "1.3.2",
@@ -117,7 +103,7 @@
         "yr_rules_save",
         "yr_rules_save_stream"
       ],
-      "status": "ACCEPTED AS NOT REACHABLE by r-01, board B-3616, 2026-11-23; the guard stays for good."
+      "status": "Accepted as not reachable for YARA 4.5.1 (r-01, board B-3616, 2026-11-23); not listed by OSV at YARA 4.6.0 (6d47342e), 2026-12-14, so no longer accepted; the guard stays for good."
     },
     {
       "id": "CVE-2026-85091",
