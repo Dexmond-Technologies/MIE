@@ -56,8 +56,11 @@ env:
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
   VCPKG_DISABLE_METRICS: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  # same pins as .github/workflows/tests.yml
-  ENGINE_DEPS: yara-python==4.5.1 pefile==2024.8.26 watchdog==6.0.0 colorama==0.4.6 pytest==9.2.0
+  # same pins as .github/workflows/tests.yml, except yara-python: the parity reference's binding is built
+  # against libyara 4.6.0 by engine/tools/install_yara_reference.sh (reviewer's condition M-5, restated 2026-12-14)
+  ENGINE_DEPS: pefile==2024.8.26 watchdog==6.0.0 colorama==0.4.6 pytest==9.2.0
+  # the yara-python sdist that script builds; it must equal engine/third_party/pins.json's
+  YARA_PYTHON_SDIST_SHA256: 4c682170f3d5cb3a73aa1bd0dc9ab1c0957437b937b7a83ff6d7ffd366415b9c
 
 jobs:
   build-test:
@@ -85,8 +88,14 @@ jobs:
           # Python 3.12.16 has no Windows build (3.12.10 is the last); the Windows job's Python only
           # drives the tests, the reference answers come from the Linux job (ruling B-3627).
           python-version: ${{ matrix.os == 'windows-latest' && '3.12.10' || '3.12.16' }}
-      - name: Install the reference's rule and parser libraries (pinned), for the parity tests
-        run: python -m pip install yara-python==4.5.1 pefile==2024.8.26
+      - name: Install the reference's parser library (pinned), for the parity tests
+        run: python -m pip install pefile==2024.8.26
+      # The Windows job has no reference build of yara-python: its rules_parity compares with the
+      # reference table the set-s job writes on Linux in this run (reviewer's ruling R2, 2026-12-14).
+      - name: Build the reference's YARA binding against libyara 4.6.0 (same source and patch as the port)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash engine/tools/install_yara_reference.sh "$(python -c 'import sys; print(sys.executable)')" "$RUNNER_TEMP/yara-reference" "$YARA_PYTHON_SDIST_SHA256"
       # The reference's own signature libraries, from its lock file with hashes; and the package
       # with which the signature test makes its throwaway keys and certificates (test only).
       - name: Install the reference's signature libraries (locked) and the test's key maker
@@ -147,6 +156,10 @@ jobs:
         env:
           MIE_SET_S_REFERENCE: ${{ runner.temp }}/set-s-reference
           MIE_ARCHIVE_REFERENCE_IN: ${{ runner.temp }}/set-s-reference/archive.reference.jsonl
+          # Windows: the rules table from Linux, with the SHA-256 the set-s job printed; Linux: the live
+          # reference's table must equal it byte for byte (engine/tests/rules_parity.py)
+          MIE_RULES_REFERENCE_IN: ${{ runner.temp }}/set-s-reference/rules.reference.json
+          MIE_RULES_REFERENCE_SHA256: ${{ needs.set-s.outputs.rules_reference_sha256 }}
         run: ctest --test-dir build -C Release --verbose --timeout 3600
       # A nightly's archive_parity seed re-run here on Python 3.12.16 (manual runs only), to tell a
       # difference of the readers from a difference of the nightly build host's Python.
@@ -275,8 +288,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.16"
-      - name: Install the reference's rule and parser libraries (pinned), for the parity tests
-        run: python -m pip install yara-python==4.5.1 pefile==2024.8.26
+      - name: Install the reference's parser library (pinned), for the parity tests
+        run: python -m pip install pefile==2024.8.26
+      - name: Build the reference's YARA binding against libyara 4.6.0 (same source and patch as the port)
+        run: bash engine/tools/install_yara_reference.sh "$(python -c 'import sys; print(sys.executable)')" "$RUNNER_TEMP/yara-reference" "$YARA_PYTHON_SDIST_SHA256"
       # The reference's own signature libraries, from its lock file with hashes; and the package
       # with which the signature test makes its throwaway keys and certificates (test only).
       - name: Install the reference's signature libraries (locked) and the test's key maker
@@ -434,6 +449,8 @@ jobs:
           python-version: "3.12.16"
       - name: Install the reference's engine deps (pinned)
         run: python -m pip install $ENGINE_DEPS
+      - name: Build the reference's YARA binding against libyara 4.6.0 (same source and patch as the port)
+        run: bash engine/tools/install_yara_reference.sh "$(python -c 'import sys; print(sys.executable)')" "$RUNNER_TEMP/yara-reference" "$YARA_PYTHON_SDIST_SHA256"
       - name: Scoring data file equals the Python reference source
         run: python engine/tools/check_scoring_data.py
       - name: No shipped program starts a child without confinement
@@ -457,6 +474,8 @@ jobs:
     # the coverage of the table, and prints the manifest. No malware, no EICAR file.
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      rules_reference_sha256: ${{ steps.rules-reference.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -466,6 +485,8 @@ jobs:
           python-version: "3.12.16"
       - name: Install the reference's engine deps (pinned)
         run: python -m pip install $ENGINE_DEPS
+      - name: Build the reference's YARA binding against libyara 4.6.0 (same source and patch as the port)
+        run: bash engine/tools/install_yara_reference.sh "$(python -c 'import sys; print(sys.executable)')" "$RUNNER_TEMP/yara-reference" "$YARA_PYTHON_SDIST_SHA256"
       - name: Generate set S
         run: python engine/tools/parity/make_set_s.py --out "$RUNNER_TEMP/set_s"
       - name: Run the Python reference over set S (with the set's own reputation list)
@@ -482,6 +503,16 @@ jobs:
         env:
           MIE_ARCHIVE_REFERENCE_OUT: ${{ runner.temp }}/set_s/archive.reference.jsonl
         run: python engine/tests/archive_parity.py --reference-only "$GITHUB_WORKSPACE"
+      - name: The reference's rules answers (YARA 4.6.0), for the Windows comparison and the Linux cross-check
+        id: rules-reference
+        env:
+          MIE_RULES_REFERENCE_OUT: ${{ runner.temp }}/set_s/rules.reference.json
+        run: |
+          set -eu
+          python engine/tests/rules_parity.py --reference-only "$GITHUB_WORKSPACE"
+          sha=$(sha256sum "$MIE_RULES_REFERENCE_OUT" | cut -d' ' -f1)
+          echo "rules reference table sha256 $sha"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
       - name: Keep the reference table for the Windows comparison
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -490,6 +521,7 @@ jobs:
             ${{ runner.temp }}/set_s/reference.jsonl
             ${{ runner.temp }}/set_s/reference.details.jsonl
             ${{ runner.temp }}/set_s/archive.reference.jsonl
+            ${{ runner.temp }}/set_s/rules.reference.json
             ${{ runner.temp }}/set_s/files/a*.zip
           if-no-files-found: error
           retention-days: 7
@@ -582,7 +614,8 @@ jobs:
           LIBSSL=$(ls "$RUNNER_TEMP"/sig/openssl-shared/x64-linux-dynamic/lib/libssl.so.3)
           echo "LIBCRYPTO=$LIBCRYPTO" >> "$GITHUB_ENV"; echo "LIBSSL=$LIBSSL" >> "$GITHUB_ENV"
           echo "--- with the shared OpenSSL 3.6.5 (test-only packages added for signature_parity):"
-          "$VPY" -m pip install --quiet --disable-pip-version-check cryptography==50.0.2 yara-python==4.5.1 pefile==2024.8.26
+          "$VPY" -m pip install --quiet --disable-pip-version-check cryptography==50.0.2 pefile==2024.8.26
+          bash engine/tools/install_yara_reference.sh "$VPY" "$RUNNER_TEMP/yara-reference-venv" "$YARA_PYTHON_SDIST_SHA256" || exit 1
           "$VPY" engine/tools/parity/reference_with_openssl.py --libcrypto "$LIBCRYPTO" --libssl "$LIBSSL" \
             engine/tests/signature_parity.py "$RUNNER_TEMP/sig/build/mie-signature-probe" "$GITHUB_WORKSPACE" \
             > "$RUNNER_TEMP/signature-parity-2404.txt" 2>&1

@@ -69,6 +69,13 @@
       "expected_commit": "d3e650e63c110e830fd5391e7f8b45df0b91d3da"
     }
   },
+  "yara_python_reference": {
+    "note": "Test only, never shipped. The parity reference's binding to YARA (reviewer's condition M-5, restated 2026-12-14): no yara-python 4.6.0 exists, so engine/tools/install_yara_reference.sh builds this sdist against a shared libyara made by engine/tools/build_libyara.sh from libraries.yara's archive and the port's patch and recipe, after replacing the sdist's bundled YARA headers with that archive's. The binding then reports YARA_VERSION (and __version__) from the 4.6.0 headers.",
+    "version": "4.5.4",
+    "sdist": "https://files.pythonhosted.org/packages/51/38/347d1fcde4edabd338d5872ca5759ccfb95ff1cf5207dafded981fd08c4f/yara_python-4.5.4.tar.gz",
+    "sdist_sha256": "4c682170f3d5cb3a73aa1bd0dc9ab1c0957437b937b7a83ff6d7ffd366415b9c",
+    "setuptools": "84.2.1"
+  },
   "accepted_vulnerabilities": [
     {
       "id": "CVE-2026-88341",

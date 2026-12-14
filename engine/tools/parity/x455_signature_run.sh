@@ -45,7 +45,10 @@ echo "--- WITH the wrapper (shared OpenSSL 3.6.5):"
     --selection-rule "one Microsoft-signed v1 file, chosen by the operator" | grep -E '^reference OpenSSL|reference:|signature_corpus_check:'
 
 echo "=== 2. before/after on the generated cases (signature_parity; generated files only)"
-"$VPY" -m pip install --quiet --disable-pip-version-check cryptography==50.0.2 yara-python==4.5.1 pefile==2024.8.26
+"$VPY" -m pip install --quiet --disable-pip-version-check cryptography==50.0.2 pefile==2024.8.26
+# the reference's YARA binding: yara-python 4.5.4 built against libyara 4.6.0 (reviewer's condition M-5)
+bash "$REPO/engine/tools/install_yara_reference.sh" "$VPY" "$OUT/yara-reference" \
+    "4c682170f3d5cb3a73aa1bd0dc9ab1c0957437b937b7a83ff6d7ffd366415b9c" || exit 1
 echo "--- WITHOUT the wrapper:"
 "$VPY" "$REPO/engine/tests/signature_parity.py" "$PROBE" "$REPO" > "$OUT/signature_parity-without.txt" 2>&1
 echo "exit code $?"; grep -E 'valid_sha256|hard differences|signature_parity:' "$OUT/signature_parity-without.txt" | head -4
