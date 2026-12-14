@@ -35,11 +35,11 @@
       "port_dir": "engine/vcpkg-ports/yara",
       "shipped": true,
       "touches_hostile_bytes": true,
-      "used_for": "rule matching over file bytes; pinned to the reference's version 4.5.1 (reviewer's condition M-5)",
-      "expected_version": "4.5.1",
-      "expected_commit": "0e5b6bb9660cba500eb58dbccb027757c82cc4cf",
-      "source_archive": "https://github.com/VirusTotal/yara/archive/v4.5.1.tar.gz",
-      "source_archive_sha512": "8bf1df7089f9bc5a448dbae0999e04f4ecdec06b4478e2cb5f42a2a3201b99fce68379e3f8f7c67a9db201205366250d7befe5c38451cced807ed692d436422c"
+      "used_for": "rule matching over file bytes; YARA 4.6.0 (fixes CVE-2026-142639, owner 2026-12-14); the Python reference uses the same YARA 4.6.0 library, built from this source and patch (reviewer's condition M-5, restated 2026-12-14)",
+      "expected_version": "4.6.0",
+      "expected_commit": "6d47342e825e59f5d8f20874d0778332bcec83a6",
+      "source_archive": "https://github.com/VirusTotal/yara/archive/v4.6.0.tar.gz",
+      "source_archive_sha512": "ce8abb01d76d88e413fbbca5e977fb75250bffb26410724e76ddd874fba73bb888efd2898531bd6abf8dc963eb37a314e90c32bbc7a1bb2b1fc1bb4fa92b4773"
     },
     "zlib": {
       "repository": "https://github.com/madler/zlib",
@@ -95,21 +95,6 @@
         "the guard against the gz functions, deflate, deflateInit, deflateInit2 and compress stays for good",
         "this record only: any other advisory fails the check",
         "zlib is maintained: move the pin to a fixed zlib as soon as the dependency set offers one, checked at each release candidate at the latest; an overlay port is not required now"
-      ]
-    },
-    {
-      "id": "CVE-2026-142639",
-      "library": "yara",
-      "version": "4.5.1",
-      "accepted_by": "r-01 (reviewer), board B-6420",
-      "date": "2026-12-10",
-      "reason": "Not reachable from untrusted input in the shipped programs (mie, mie-service, mie-worker, mie-ui). Unlike CVE-2026-88341, the vulnerable path (compiling rule text) IS used, on purpose, so the safety rests on where the rule text comes from: yr_compiler_add_string has one call site (src/rules/rules_yara.cpp, compile()); the worker compiles only the rule text of the job, which comes only from the host's Config; in the shipped programs that Config is built only by load_release_config, which checks the SHA-256 of exactly those bytes against the pins built into the program and refuses any changed or unpinned file before the host gets it; the worker's channel is anonymous; no service request carries rule text, a rules path or a data path; the programs that read a free rules folder (mie-probe, mie-parity-run, mie-worker-run) are never shipped.",
-      "conditions": [
-        "c1: the guard stays for good: yr_compiler_add_string is called only in engine/src/rules/rules_yara.cpp; yr_compiler_add_file, yr_compiler_add_fd and yr_compiler_add_bytes are called nowhere",
-        "c2: in the shipped programs, rule text reaches the compiler only through a Config built by load_release_config, with the pin check before the host gets it; no service request may carry rule text, a rules path or a data path",
-        "c3: check_worker_and_no_forbidden_programs stays an allow-list and keeps running on the stage, the installed tree and the packages, so mie-probe, mie-parity-run and mie-worker-run are never shipped",
-        "c4: this record only: any other advisory fails the check; a fixed YARA exists (4.6.0; fix 034623f551bf2c9984bbd88329a271c3cef19e48, OSV, read 2026-12-10): move engine/vcpkg-ports/yara and the parity reference to it in the next release, as a numbered difference that must pass rules parity; re-check at each release candidate",
-        "c5: kept from CVE-2026-88341: a rule 'include' is not followed; the shipped rule folder is not writable by an ordinary user after install"
       ]
     }
   ],
@@ -177,7 +162,7 @@
           "src/rules/rules_yara.cpp"
         ]
       },
-      "status": "ACCEPTED AS NOT REACHABLE by r-01, board B-6420, 2026-12-10; the guard stays for good."
+      "status": "Was ACCEPTED AS NOT REACHABLE by r-01 (board B-6420, 2026-12-10) for YARA 4.5.1; FIXED by the move to YARA 4.6.0 (owner 2026-12-14), so no longer accepted; the guard stays for good (r-01, 2026-12-14)."
     }
   ]
 }

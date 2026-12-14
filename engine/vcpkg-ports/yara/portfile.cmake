@@ -1,6 +1,6 @@
 # Copied from vcpkg (https://github.com/microsoft/vcpkg) at commit
 # 9eec002df1cd109f8f104cd966a763daf9751489, Copyright (c) Microsoft Corporation, MIT License.
-# Changes made: version 4.5.1 and its archive's SHA-512. Full notice in THIRD-PARTY-NOTICES.
+# Changes made: version 4.6.0 and its archive's SHA-512. Full notice in THIRD-PARTY-NOTICES.
 
 vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 
@@ -8,9 +8,9 @@ vcpkg_from_github(
   OUT_SOURCE_PATH SOURCE_PATH
   REPO VirusTotal/yara
   REF "v${VERSION}"
-  # SHA-512 of https://github.com/VirusTotal/yara/archive/v4.5.1.tar.gz (tag v4.5.1 = commit
-  # 0e5b6bb9660cba500eb58dbccb027757c82cc4cf), taken on 2026-11-23. vcpkg refuses any other archive.
-  SHA512 8bf1df7089f9bc5a448dbae0999e04f4ecdec06b4478e2cb5f42a2a3201b99fce68379e3f8f7c67a9db201205366250d7befe5c38451cced807ed692d436422c
+  # SHA-512 of https://github.com/VirusTotal/yara/archive/v4.6.0.tar.gz (tag v4.6.0 = commit
+  # 6d47342e825e59f5d8f20874d0778332bcec83a6), taken on 2026-12-14. vcpkg refuses any other archive.
+  SHA512 ce8abb01d76d88e413fbbca5e977fb75250bffb26410724e76ddd874fba73bb888efd2898531bd6abf8dc963eb37a314e90c32bbc7a1bb2b1fc1bb4fa92b4773
   HEAD_REF master
   PATCHES
     # Module elf request new library tlshc(https://github.com/avast/tlshc), the related upstream PR: https://github.com/VirusTotal/yara/pull/1624.

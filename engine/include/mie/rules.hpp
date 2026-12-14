@@ -1,4 +1,4 @@
-// The rules engine: an adapter around the YARA C library (version 4.5.1, the version the
+// The rules engine: an adapter around the YARA C library (version 4.6.0, the same library the
 // Python reference uses). Loading follows the reference (dexmond_mie/yara_analyzer.py):
 // every rule file is compiled alone first, a file that fails is left out, the good ones are
 // compiled together, and the state is ON, DEGRADED or OFF.
