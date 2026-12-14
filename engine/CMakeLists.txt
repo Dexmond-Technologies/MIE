@@ -39,67 +39,6 @@ set(MIE_ARCHIVE_SOURCES
   src/archive/zip_reader.cpp
   src/archive/tar_reader.cpp)
 
-# ---- fuzz-only build: the channel frame decoder under libFuzzer -------------------
-if(MIE_FUZZ_ONLY)
-  add_executable(fuzz_frame fuzz/fuzz_frame.cpp src/channel/frame.cpp)
-  target_include_directories(fuzz_frame PRIVATE include)
-  target_link_libraries(fuzz_frame PRIVATE nlohmann_json::nlohmann_json)
-  target_compile_options(fuzz_frame PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
-  target_link_options(fuzz_frame PRIVATE -fsanitize=fuzzer,address,undefined)
-
-  add_executable(fuzz_signature fuzz/fuzz_signature.cpp src/signature/authenticode.cpp src/signature/second_check.cpp src/signature/policy.cpp
-    src/signature/measure.cpp)
-  target_include_directories(fuzz_signature PRIVATE include)
-  target_link_libraries(fuzz_signature PRIVATE OpenSSL::Crypto nlohmann_json::nlohmann_json)
-  target_compile_options(fuzz_signature PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
-  target_link_options(fuzz_signature PRIVATE -fsanitize=fuzzer,address,undefined)
-
-  foreach(target fuzz_zip fuzz_tar)
-    add_executable(${target} fuzz/${target}.cpp ${MIE_ARCHIVE_SOURCES})
-    target_include_directories(${target} PRIVATE include)
-    target_link_libraries(${target} PRIVATE ZLIB::ZLIB BZip2::BZip2 LibLZMA::LibLZMA)
-    target_compile_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
-    target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
-  endforeach()
-
-  add_executable(fuzz_pe fuzz/fuzz_pe.cpp src/pe/pe_reader.cpp)
-  target_include_directories(fuzz_pe PRIVATE include)
-  target_compile_options(fuzz_pe PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
-  target_link_options(fuzz_pe PRIVATE -fsanitize=fuzzer,address,undefined)
-
-  add_executable(fuzz_elf fuzz/fuzz_elf.cpp src/elf/elf_reader.cpp src/core/entropy.cpp)
-  target_include_directories(fuzz_elf PRIVATE include)
-  target_compile_options(fuzz_elf PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
-  target_link_options(fuzz_elf PRIVATE -fsanitize=fuzzer,address,undefined)
-
-  # The target as it was when it stopped in run 45117930444: built only for the regression check.
-  add_executable(fuzz_pe_old_ee62e76 fuzz/regress/fuzz_pe_ee62e76.cpp src/pe/pe_reader.cpp)
-  target_include_directories(fuzz_pe_old_ee62e76 PRIVATE include)
-  target_compile_options(fuzz_pe_old_ee62e76 PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
-  target_link_options(fuzz_pe_old_ee62e76 PRIVATE -fsanitize=fuzzer,address,undefined)
-  return()
-endif()
-
-find_package(Threads REQUIRED)
-
-# ---- engine library: no interface code, no network code ---------------------------
-add_library(mie_core STATIC
-  src/core/entropy.cpp
-  src/core/hash.cpp
-  src/core/io_common.cpp
-  src/core/result.cpp
-  src/core/rule_sources.cpp
-  src/core/scoring.cpp
-  src/core/strings.cpp
-)
-if(WIN32)
-  target_sources(mie_core PRIVATE src/core/io_win.cpp)
-else()
-  target_sources(mie_core PRIVATE src/core/io_posix.cpp)
-endif()
-target_include_directories(mie_core PUBLIC include)
-target_link_libraries(mie_core PUBLIC nlohmann_json::nlohmann_json PRIVATE OpenSSL::Crypto)
-
 # ---- the shipped data, pinned by SHA-256 at configure time (mie/data_pins.hpp) -------
 # The scoring table, the reputation list (reputation option A, B-4588) and the rule files the
 # rules engine loads (top-level *.yar / *.yara, not auto_generated.yar). A changed file is
@@ -167,6 +106,102 @@ foreach(mie_rule IN LISTS MIE_RULE_FILES)
 endforeach()
 configure_file(src/core/data_pins.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/data_pins.inc" @ONLY)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/data_pins.json" "[\n${MIE_DATA_PIN_JSON}\n]\n")
+
+# ---- fuzz-only build: the channel frame decoder under libFuzzer -------------------
+if(MIE_FUZZ_ONLY)
+  add_executable(fuzz_frame fuzz/fuzz_frame.cpp src/channel/frame.cpp)
+  target_include_directories(fuzz_frame PRIVATE include)
+  target_link_libraries(fuzz_frame PRIVATE nlohmann_json::nlohmann_json)
+  target_compile_options(fuzz_frame PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
+  target_link_options(fuzz_frame PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(fuzz_signature fuzz/fuzz_signature.cpp src/signature/authenticode.cpp src/signature/second_check.cpp src/signature/policy.cpp
+    src/signature/measure.cpp)
+  target_include_directories(fuzz_signature PRIVATE include)
+  target_link_libraries(fuzz_signature PRIVATE OpenSSL::Crypto nlohmann_json::nlohmann_json)
+  target_compile_options(fuzz_signature PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
+  target_link_options(fuzz_signature PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  foreach(target fuzz_zip fuzz_tar)
+    add_executable(${target} fuzz/${target}.cpp ${MIE_ARCHIVE_SOURCES})
+    target_include_directories(${target} PRIVATE include)
+    target_link_libraries(${target} PRIVATE ZLIB::ZLIB BZip2::BZip2 LibLZMA::LibLZMA)
+    target_compile_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
+    target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
+  endforeach()
+
+  add_executable(fuzz_pe fuzz/fuzz_pe.cpp src/pe/pe_reader.cpp)
+  target_include_directories(fuzz_pe PRIVATE include)
+  target_compile_options(fuzz_pe PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
+  target_link_options(fuzz_pe PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(fuzz_elf fuzz/fuzz_elf.cpp src/elf/elf_reader.cpp src/core/entropy.cpp)
+  target_include_directories(fuzz_elf PRIVATE include)
+  target_compile_options(fuzz_elf PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
+  target_link_options(fuzz_elf PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  # The rules engine over untrusted bytes, with the release's pinned rule files, against a libyara built
+  # from the pinned source and instrumented like this target (engine/tools/build_libyara.sh fuzz). Built
+  # only when that library's prefix is given.
+  set(MIE_FUZZ_YARA_PREFIX "" CACHE PATH "Prefix of the instrumented static libyara (build_libyara.sh fuzz)")
+  if(MIE_FUZZ_YARA_PREFIX)
+    find_package(Threads REQUIRED)
+    find_library(MIE_FUZZ_LIBYARA NAMES liblibyara.a PATHS "${MIE_FUZZ_YARA_PREFIX}/lib" "${MIE_FUZZ_YARA_PREFIX}/lib64"
+                 NO_DEFAULT_PATH REQUIRED)
+    add_library(mie_fuzz_libyara STATIC IMPORTED)
+    set_target_properties(mie_fuzz_libyara PROPERTIES
+      IMPORTED_LOCATION "${MIE_FUZZ_LIBYARA}"
+      INTERFACE_INCLUDE_DIRECTORIES "${MIE_FUZZ_YARA_PREFIX}/include"
+      INTERFACE_LINK_LIBRARIES "OpenSSL::SSL;OpenSSL::Crypto;Threads::Threads;m")
+    file(READ "${MIE_REPO_ROOT_SLASHES}/engine/third_party/pins.json" mie_pins_text)
+    string(JSON mie_fuzz_yara_version GET "${mie_pins_text}" libraries yara expected_version)
+    file(READ "${MIE_REPO_ROOT_SLASHES}/${MIE_SHIPPED_TABLE}" mie_table_text)
+    string(JSON mie_fuzz_max_scan GET "${mie_table_text}" limits MAX_SCAN_BYTES)
+    string(JSON mie_fuzz_window GET "${mie_table_text}" limits OVERSIZE_WINDOW_BYTES)
+    message(STATUS "fuzz_rules_scan: libyara ${MIE_FUZZ_LIBYARA}, YARA ${mie_fuzz_yara_version}, "
+                   "rules ${MIE_SHIPPED_RULES}, MAX_SCAN_BYTES ${mie_fuzz_max_scan}, OVERSIZE_WINDOW_BYTES ${mie_fuzz_window}")
+    add_executable(fuzz_rules_scan fuzz/fuzz_rules_scan.cpp src/rules/rules_yara.cpp src/core/rule_sources.cpp
+      src/core/hash.cpp src/core/data_pins.cpp)
+    target_include_directories(fuzz_rules_scan PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    target_compile_definitions(fuzz_rules_scan PRIVATE
+      "MIE_FUZZ_RULES_DIR=\"${MIE_REPO_ROOT_SLASHES}/${MIE_SHIPPED_RULES}\""
+      "MIE_FUZZ_YARA_VERSION=\"${mie_fuzz_yara_version}\""
+      "MIE_FUZZ_MAX_SCAN_BYTES=${mie_fuzz_max_scan}ULL"
+      "MIE_FUZZ_OVERSIZE_WINDOW_BYTES=${mie_fuzz_window}ULL")
+    target_link_libraries(fuzz_rules_scan PRIVATE mie_fuzz_libyara OpenSSL::Crypto nlohmann_json::nlohmann_json)
+    target_compile_options(fuzz_rules_scan PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
+    target_link_options(fuzz_rules_scan PRIVATE -fsanitize=fuzzer,address,undefined)
+  endif()
+
+  # The target as it was when it stopped in run 45117930444: built only for the regression check.
+  add_executable(fuzz_pe_old_ee62e76 fuzz/regress/fuzz_pe_ee62e76.cpp src/pe/pe_reader.cpp)
+  target_include_directories(fuzz_pe_old_ee62e76 PRIVATE include)
+  target_compile_options(fuzz_pe_old_ee62e76 PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g)
+  target_link_options(fuzz_pe_old_ee62e76 PRIVATE -fsanitize=fuzzer,address,undefined)
+  return()
+endif()
+
+find_package(Threads REQUIRED)
+
+# ---- engine library: no interface code, no network code ---------------------------
+add_library(mie_core STATIC
+  src/core/entropy.cpp
+  src/core/hash.cpp
+  src/core/io_common.cpp
+  src/core/result.cpp
+  src/core/rule_sources.cpp
+  src/core/scoring.cpp
+  src/core/strings.cpp
+)
+if(WIN32)
+  target_sources(mie_core PRIVATE src/core/io_win.cpp)
+else()
+  target_sources(mie_core PRIVATE src/core/io_posix.cpp)
+endif()
+target_include_directories(mie_core PUBLIC include)
+target_link_libraries(mie_core PUBLIC nlohmann_json::nlohmann_json PRIVATE OpenSSL::Crypto)
+
+# the pinned data table, generated above (before the fuzz-only section, which uses it too)
 target_sources(mie_core PRIVATE src/core/data_pins.cpp)
 target_include_directories(mie_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 

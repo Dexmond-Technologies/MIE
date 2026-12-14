@@ -146,6 +146,11 @@ jobs:
       - name: Build
         shell: pwsh
         run: cmake --build build --config Release --parallel 4
+      # The pinned data table the configuration generated (its CMake block was moved above the fuzz-only
+      # section unchanged; reviewer's ruling F2).
+      - name: SHA-256 of the generated data pins
+        shell: pwsh
+        run: Get-FileHash build/generated/data_pins.inc, build/generated/data_pins.json -Algorithm SHA256 | Format-Table -AutoSize Hash, Path
       - name: Fetch the reference table of set S made on Linux in this run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -362,6 +367,49 @@ jobs:
           "-DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/.vcpkg/scripts/buildsystems/vcpkg.cmake"
       - name: Build
         run: cmake --build build --parallel 4
+      # fuzz_rules_scan (reviewer's ruling 5): libyara 4.6.0 from the pinned archive, patch and recipe, built
+      # with clang and instrumented like the target (ASan, UBSan, libFuzzer coverage, asserts live), against
+      # the same OpenSSL as the shipped build (vcpkg's, installed by the configure step above).
+      - name: Build the instrumented libyara and the rules fuzz target
+        run: |
+          set -eu
+          OPENSSL_ROOT_DIR="$GITHUB_WORKSPACE/build/vcpkg_installed/x64-linux" \
+            bash engine/tools/build_libyara.sh fuzz "$RUNNER_TEMP/libyara-fuzz" "$RUNNER_TEMP/libyara-fuzz/prefix"
+          cmake -S engine -B build "-DMIE_FUZZ_YARA_PREFIX=$RUNNER_TEMP/libyara-fuzz/prefix"
+          cmake --build build --parallel 4 --target fuzz_rules_scan
+          sha256sum build/fuzz_rules_scan build/generated/data_pins.inc build/generated/data_pins.json
+      # Reviewer's ruling F3 (ii), part of the gate: every file of set S at full size, scanned as the worker
+      # scans it (whole up to MAX_SCAN_BYTES, else the head and tail windows), in the instrumented binary.
+      # Files given one by one are run whole (no -max_len); the two 257 MiB files need more than 2 GB.
+      - name: Rules scan of every set S file at full size (as the worker scans it)
+        run: |
+          set -eu
+          python3 engine/tools/parity/make_set_s.py --out "$RUNNER_TEMP/set_s_full" > /dev/null
+          ls -l "$RUNNER_TEMP/set_s_full/files" | awk 'NR>1 {print $5, $9}' | sort -n | tail -6
+          echo "set S files: $(ls "$RUNNER_TEMP/set_s_full/files" | wc -l)"
+          ./build/fuzz_rules_scan -timeout=70 -rss_limit_mb=4096 "$RUNNER_TEMP/set_s_full/files"/*
+      # Seeds: set S's files up to -max_len, three truncations of each (64 B, 4 KiB, half), and the PE base
+      # files of the parity test (fuzz_pe's seeds). -max_len 1219584 is the largest set S file that is not a
+      # 32 or 256 MiB filler (reviewer's ruling F3 (i)). -timeout 70 is above YARA's own 60 s; a scan that
+      # returns false for any reason stops the target (ruling F4).
+      - name: Fuzz the rules engine (YARA 4.6.0, pinned rules)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          [ -d pe-bases ] || python3 engine/tools/write_pe_bases.py pe-bases
+          mkdir -p fuzz-corpus-rules seeds-rules
+          for f in "$RUNNER_TEMP/set_s_full/files"/*; do
+            size=$(stat -c %s "$f"); n=$(basename "$f")
+            [ "$size" -le 1219584 ] || continue
+            cp "$f" "seeds-rules/$n"
+            for cut in 64 4096 $((size / 2)); do
+              if [ "$cut" -lt "$size" ]; then head -c "$cut" "$f" > "seeds-rules/$n.cut$cut"; fi
+            done
+          done
+          cp pe-bases/* seeds-rules/
+          echo "seeds: $(ls seeds-rules | wc -l) files"
+          ./build/fuzz_rules_scan -max_len=1219584 -max_total_time="$FUZZ_SECONDS" -timeout=70 -rss_limit_mb=2048 \
+            -print_final_stats=1 fuzz-corpus-rules seeds-rules
       - name: Fuzz the channel frame decoder
         run: |
           set -eu
