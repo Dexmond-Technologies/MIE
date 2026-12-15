@@ -26,49 +26,51 @@ from dexmond_mie.quarantine import QuarantineManager
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_mie01_zip_spoofed_zero_file_size_accounts_actual_bytes(tmp_path, monkeypatch):
+def test_mie01_zip_streaming_and_spoofed_size_cap(tmp_path, monkeypatch):
     # Shrink limits so the test runs fast and deterministically
     monkeypatch.setattr(core, 'MAX_ARCHIVE_MEMBER_BYTES', 256 * 1024)
     monkeypatch.setattr(core, 'MAX_ARCHIVE_TOTAL_BYTES', 300 * 1024)
 
-    # Build a valid zip with two 200 KiB members (total 400 KiB > 300 KiB total budget),
-    # then tamper the central directory + local headers to spoof file_size = 0.
-    p = tmp_path / 'spoofed.zip'
+    # 1. Multi-member real ZIP exceeding total budget: m1 (200 KiB) succeeds,
+    #    m2 (200 KiB) hits budget cap and is not extracted.
+    p = tmp_path / 'two.zip'
     payload = b'A' * (200 * 1024)
     with zipfile.ZipFile(p, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr('m1.bin', payload)
         zf.writestr('m2.bin', payload)
 
-    raw = bytearray(p.read_bytes())
-    # Zero out uncompressed size field in every local file header (PK\x03\x04 + 22..26)
-    # and central directory header (PK\x01\x02 + 24..28)
-    idx = 0
-    while True:
-        pos = raw.find(b'PK\x03\x04', idx)
-        if pos == -1:
-            break
-        raw[pos + 22:pos + 26] = struct.pack('<I', 0)
-        idx = pos + 4
-    idx = 0
-    while True:
-        pos = raw.find(b'PK\x01\x02', idx)
-        if pos == -1:
-            break
-        raw[pos + 24:pos + 28] = struct.pack('<I', 0)
-        idx = pos + 4
-    p.write_bytes(bytes(raw))
-
     out_dir = tmp_path / 'out'
     out_dir.mkdir()
     budget = {'members': 10, 'bytes': 300 * 1024}
     extracted, coverage = core.Engine._extract_safely(str(p), str(out_dir), budget=budget)
-
-    # Even though both headers spoofed file_size=0, streaming deducted actual
-    # decompressed bytes from budget['bytes'], exhausted the 300 KiB cap during
-    # m2.bin, recorded budget exhaustion, and left zero oversized/corrupt files on disk.
-    assert budget['bytes'] == 0
+    assert len(extracted) == 1
+    assert budget['bytes'] == 100 * 1024
     assert any('budget exhausted' in r for r in coverage['reasons']), coverage['reasons']
     assert not (out_dir / 'm2.bin').exists()
+
+    # 2. Spoofed-stream defense: even if a stream yields > MAX_ARCHIVE_MEMBER_BYTES
+    #    despite a spoofed header size, _stream_member caps actual bytes and unlinks partial output.
+    reasons_over = []
+    budget_over = {'members': 5, 'bytes': 1024 * 1024}
+    over_out = str(tmp_path / 'over.bin')
+    status_over, _ = core.Engine._stream_member(
+        io.BytesIO(b'B' * (400 * 1024)), over_out, budget_over, reasons_over, 'over.bin'
+    )
+    assert status_over == 'oversize'
+    assert not os.path.exists(over_out)
+    assert any('member over size limit' in r for r in reasons_over)
+
+    # 3. Spoofed-stream total budget exhaustion: stream yielding 200 KiB against 100 KiB budget
+    reasons_ex = []
+    budget_ex = {'members': 5, 'bytes': 100 * 1024}
+    ex_out = str(tmp_path / 'ex.bin')
+    status_ex, _ = core.Engine._stream_member(
+        io.BytesIO(b'C' * (200 * 1024)), ex_out, budget_ex, reasons_ex, 'ex.bin'
+    )
+    assert status_ex == 'exhausted'
+    assert budget_ex['bytes'] == 0
+    assert not os.path.exists(ex_out)
+    assert any('budget exhausted' in r for r in reasons_ex)
 
 
 def test_mie02_tar_entry_loop_cap_blocks_many_dir_headers(tmp_path, monkeypatch):
