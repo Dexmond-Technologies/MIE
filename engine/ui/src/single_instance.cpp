@@ -88,6 +88,7 @@ mie::channel::Endpoint ui_endpoint_for(const std::string& service_endpoint_overr
 
 InstanceClaim claim_single_instance(const mie::channel::Endpoint& ui_endpoint) {
     std::string last_error;
+    bool held_seen = false;  // some attempt saw the endpoint held by this user's window
     for (int attempt = 0; attempt < kClaimAttempts; ++attempt) {
         if (attempt > 0) {
             sleep_ms(kClaimRetryMs);
@@ -108,11 +109,13 @@ InstanceClaim claim_single_instance(const mie::channel::Endpoint& ui_endpoint) {
             return claim;
         }
         if (listen_status != mie::channel::ListenStatus::AlreadyRunning) {
-            InstanceClaim claim;
-            claim.role = InstanceRole::Unguarded;
-            claim.detail = error.empty() ? std::string("the window endpoint could not be opened") : error;
-            return claim;
+            // Error. On Windows this includes "the name is in use and its owner could not be checked"
+            // (the owner probe found the first window's pipe busy for a moment), so it is retried;
+            // only an Error on every attempt starts without the guard (r-01 D1).
+            last_error = error.empty() ? std::string("the window endpoint could not be opened") : error;
+            continue;
         }
+        held_seen = true;
 
         // Another window of this user holds the endpoint.
         mie::channel::ConnectStatus connect_status = mie::channel::ConnectStatus::Error;
@@ -132,9 +135,14 @@ InstanceClaim claim_single_instance(const mie::channel::Endpoint& ui_endpoint) {
         last_error = error;
     }
     InstanceClaim claim;
-    claim.role = InstanceRole::ExistingNotAnswering;
-    claim.detail = "another window holds the endpoint but could not be reached" +
-                   (last_error.empty() ? std::string() : ": " + last_error);
+    if (held_seen) {
+        claim.role = InstanceRole::ExistingNotAnswering;
+        claim.detail = "another window holds the endpoint but could not be reached" +
+                       (last_error.empty() ? std::string() : ": " + last_error);
+    } else {
+        claim.role = InstanceRole::Unguarded;
+        claim.detail = last_error;
+    }
     return claim;
 }
 

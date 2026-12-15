@@ -406,7 +406,10 @@ def check_ui_single_instance(install_dir: Path) -> tuple[bool, str]:
             err = first.stderr.read().decode("utf-8", "replace") if first.poll() is not None and first.stderr else ""
             return False, f"the first mie-ui.exe never listened on {ui_pipe} (exit {first.poll()}; {err.strip()})"
 
-        second = subprocess.run(args, cwd=str(install_dir), capture_output=True, text=True, timeout=30)
+        try:
+            second = subprocess.run(args, cwd=str(install_dir), capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired as exc:  # run() has killed it; a hang must not stop P-10 and later
+            return False, f"second launch did not exit within 30 s (killed): stderr={exc.stderr!r}"
         if second.returncode != 0 or SECOND_LAUNCH_LINE not in second.stderr:
             return False, f"second launch: rc={second.returncode} stderr={second.stderr.strip()!r}"
         time.sleep(0.5)
