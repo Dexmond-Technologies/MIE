@@ -59,8 +59,9 @@ class RuleSynthesizer:
         if score < 70 or len(yara_matches) > 0:
             return None
 
-        filename = results.get('filename', 'sample')
-        safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', filename).strip('_')
+        filename = str(results.get('filename', 'sample') or 'sample')
+        safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', filename).strip('_') or 'sample'
+        safe_desc = re.sub(r'[^a-zA-Z0-9._ -]', '_', filename).strip()[:120] or 'sample'
         rule_name = f"auto_gen_{safe_name}_{int(time.time())}"
 
         strings_list = results.get('details', {}).get('iocs', {})
@@ -73,15 +74,35 @@ class RuleSynthesizer:
         if not candidates:
             return None
 
+        def _escape_yara_string(val: str) -> str:
+            out = []
+            for ch in val:
+                code = ord(ch)
+                if ch == '\\':
+                    out.append('\\\\')
+                elif ch == '"':
+                    out.append('\\"')
+                elif ch == '\n':
+                    out.append('\\n')
+                elif ch == '\r':
+                    out.append('\\r')
+                elif ch == '\t':
+                    out.append('\\t')
+                elif code < 0x20 or code == 0x7f:
+                    out.append(f'\\x{code:02x}')
+                else:
+                    out.append(ch)
+            return ''.join(out)
+
         string_defs = []
         for i, s in enumerate(candidates):
-            escaped = s.replace('\\', '\\\\').replace('"', '\\"')
+            escaped = _escape_yara_string(s)
             string_defs.append(f'        $s{i} = "{escaped}" ascii wide')
 
         rule_body = f"""
 rule {rule_name} {{
     meta:
-        description = "Auto-generated signature for {filename}"
+        description = "Auto-generated signature for {safe_desc}"
         author = "DEXMOND MIE Auto-Evolution Engine"
         date = "{time.strftime('%Y-%m-%d')}"
         severity = "critical"

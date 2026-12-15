@@ -1,4 +1,6 @@
 import os
+import re
+import stat
 import json
 import secrets
 import tempfile
@@ -6,11 +8,12 @@ import threading
 import time
 import logging
 from collections import deque
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .core import Engine, needs_alert
+from .core import Engine, needs_alert, MAX_SCAN_BYTES
 from .realtime import RealtimeScanner, ALERT_THRESHOLD
 from .quarantine import QuarantineManager
 from . import paths
@@ -33,6 +36,29 @@ ALLOWED_HOSTNAMES = {'localhost', '127.0.0.1', '::1'}
 # reading its contents (and therefore the embedded token).
 PUBLIC_PATHS = {'/', '/favicon.ico'}
 AUTH_HEADER = 'x-dexmond-token'
+MAX_UPLOAD_BYTES = MAX_SCAN_BYTES
+_SAFE_SUFFIX_RE = re.compile(r'^\.[A-Za-z0-9]{1,16}$')
+_SECURITY_HEADERS = {
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+    ),
+}
+
+
+def _extract_allowed_hostname(host_header: str) -> str:
+    host = (host_header or '').strip()
+    if not host or any(c.isspace() for c in host) or '@' in host or '/' in host:
+        return ''
+    try:
+        parsed = urlsplit(f'//{host}')
+    except ValueError:
+        return ''
+    return (parsed.hostname or '').lower()
 
 
 def _load_or_create_token() -> str:
@@ -69,15 +95,17 @@ _state_lock = threading.Lock()
 
 @app.middleware('http')
 async def _guard(request: Request, call_next):
-    host = request.headers.get('host', '')
-    hostname = host.rsplit(':', 1)[0].strip('[]') if host else ''
-    if hostname and hostname not in ALLOWED_HOSTNAMES:
-        return JSONResponse({'detail': 'Invalid host'}, status_code=400)
+    hostname = _extract_allowed_hostname(request.headers.get('host', ''))
+    if not hostname or hostname not in ALLOWED_HOSTNAMES:
+        return JSONResponse({'detail': 'Invalid host'}, status_code=400, headers=_SECURITY_HEADERS)
     if request.url.path not in PUBLIC_PATHS:
         token = request.headers.get(AUTH_HEADER, '')
         if not secrets.compare_digest(token, AUTH_TOKEN):
-            return JSONResponse({'detail': 'Unauthorized'}, status_code=401)
-    return await call_next(request)
+            return JSONResponse({'detail': 'Unauthorized'}, status_code=401, headers=_SECURITY_HEADERS)
+    response = await call_next(request)
+    for k, v in _SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+    return response
 
 
 def _load_state():
@@ -198,8 +226,15 @@ def quarantine_list():
 @app.post('/api/quarantine')
 def quarantine_add(payload: dict):
     path = payload.get('path', '')
-    if not path or not os.path.isfile(path):
+    if not path:
         raise HTTPException(status_code=404, detail=f'File not found: {path}')
+    try:
+        st = os.lstat(path)
+    except OSError:
+        raise HTTPException(status_code=404, detail=f'File not found: {path}')
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise HTTPException(status_code=400, detail='Refusing to quarantine symlink or non-regular file')
+    expected_stat = (st.st_dev, st.st_ino)
     # Quarantining deletes the original file. To prevent this endpoint from being
     # abused (e.g. by a malicious local web page POSTing arbitrary paths) to
     # delete benign files, the engine must independently confirm the file is a
@@ -211,7 +246,7 @@ def quarantine_add(payload: dict):
             detail=f"Refusing to quarantine: file is not a detected threat "
                    f"(score {results.get('score', 0)}/{ALERT_THRESHOLD}).")
     try:
-        meta = quarantine.add(path, results)
+        meta = quarantine.add(path, results, expected_stat=expected_stat)
         if meta and meta.get('sha256'):
             engine.auto_evolution.on_isolate(engine.reputation, meta['sha256'], meta.get('filename', ''))
     except OSError as e:
@@ -263,23 +298,30 @@ def scan_path(payload: dict):
 
 @app.post('/api/scan/upload')
 async def scan_upload(file: UploadFile = File(...)):
-    suffix = os.path.splitext(file.filename or '')[1]
-    # Stream the upload to disk in chunks: reading it whole would put a large
-    # file in memory before the engine's size limit can apply.
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            tmp.write(chunk)
-        tmp_path = tmp.name
+    raw_suffix = os.path.splitext(file.filename or '')[1]
+    suffix = raw_suffix if _SAFE_SUFFIX_RE.fullmatch(raw_suffix) else ''
+    # Stream the upload to disk in chunks with a hard byte ceiling so
+    # an oversized upload cannot exhaust /tmp before the engine runs.
+    total_written = 0
+    tmp_path = None
     try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp_path = tmp.name
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_written += len(chunk)
+                if total_written > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail='Uploaded file exceeds maximum allowed size')
+                tmp.write(chunk)
         results = engine.scan_file(tmp_path)
-        results['filename'] = file.filename
-        results['path'] = f'(uploaded) {file.filename}'
+        results['filename'] = os.path.basename(file.filename or 'upload')
+        results['path'] = f'(uploaded) {results["filename"]}'
         return JSONResponse(_record(results), status_code=200)
     finally:
-        os.unlink(tmp_path)
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
 
 DASHBOARD_HTML = '''<!DOCTYPE html>

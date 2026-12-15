@@ -1,10 +1,11 @@
 import os
 import re
+import stat
 import json
 import time
 import hashlib
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger('DEXMOND_MIE')
 
@@ -28,21 +29,56 @@ class QuarantineManager:
         self.dir = os.path.realpath(quarantine_dir)
 
     @staticmethod
-    def _xor_copy(src: str, dst: str):
-        with open(src, 'rb') as fin, open(dst, 'wb') as fout:
+    def _xor_copy_fds(src_fd: int, dst_fd: int):
+        with os.fdopen(src_fd, 'rb') as fin, os.fdopen(dst_fd, 'wb') as fout:
             while True:
                 chunk = fin.read(CHUNK_SIZE)
                 if not chunk:
                     break
                 fout.write(bytes(b ^ XOR_KEY for b in chunk))
 
-    def add(self, file_path: str, results: Optional[Dict] = None) -> Dict:
+    @staticmethod
+    def _open_regular_nofollow(file_path: str, expected_stat: Optional[Tuple[int, int]] = None) -> int:
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
+        # Check lstat first for platforms without O_NOFOLLOW (e.g., Windows)
+        st_l = os.lstat(file_path)
+        if stat.S_ISLNK(st_l.st_mode):
+            raise OSError(f'Refusing to follow symlink: {file_path}')
+        if not stat.S_ISREG(st_l.st_mode):
+            raise OSError(f'Refusing non-regular file: {file_path}')
+        fd = os.open(file_path, flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f'Refusing non-regular file: {file_path}')
+            if expected_stat is not None and (st.st_dev, st.st_ino) != expected_stat:
+                raise OSError(f'File changed between scan and quarantine: {file_path}')
+            return fd
+        except Exception:
+            os.close(fd)
+            raise
+
+    @staticmethod
+    def _open_exclusive_nofollow(dest_path: str) -> int:
+        parent = os.path.dirname(dest_path) or '.'
+        if os.path.islink(parent):
+            raise OSError(f'Refusing to restore into symlink directory: {parent}')
+        flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+        return os.open(dest_path, flags, 0o600)
+
+    def add(self, file_path: str, results: Optional[Dict] = None,
+            expected_stat: Optional[Tuple[int, int]] = None) -> Dict:
         file_path = os.path.abspath(file_path)
-        if not os.path.isfile(file_path):
-            raise FileNotFoundError(file_path)
-        qid = hashlib.sha256(f'{file_path}|{time.time()}'.encode()).hexdigest()[:16]
+        src_fd = self._open_regular_nofollow(file_path, expected_stat=expected_stat)
+        qid = hashlib.sha256(f'{file_path}|{time.time_ns()}'.encode()).hexdigest()[:16]
         data_path = os.path.join(self.dir, qid + '.qtn')
-        self._xor_copy(file_path, data_path)
+        try:
+            dst_fd = self._open_exclusive_nofollow(data_path)
+        except Exception:
+            os.close(src_fd)
+            raise
+        self._xor_copy_fds(src_fd, dst_fd)
         os.remove(file_path)
         results = results or {}
         meta = {
@@ -53,7 +89,9 @@ class QuarantineManager:
             'verdict': results.get('verdict', 'UNKNOWN'),
             'score': results.get('score', 0),
             'sha256': results.get('hashes', {}).get('sha256', '')}
-        with open(os.path.join(self.dir, qid + '.json'), 'w') as f:
+        meta_path = os.path.join(self.dir, qid + '.json')
+        meta_fd = self._open_exclusive_nofollow(meta_path)
+        with os.fdopen(meta_fd, 'w', encoding='utf-8') as f:
             json.dump(meta, f, indent=2)
         logger.info(f'Quarantined {file_path} as {qid}')
         return meta
@@ -87,11 +125,31 @@ class QuarantineManager:
 
     def restore(self, qid: str) -> str:
         meta = self._meta(qid)
-        dest = meta['original_path']
-        if os.path.exists(dest):
-            base, ext = os.path.splitext(dest)
-            dest = f'{base}.restored{ext}'
-        self._xor_copy(self._safe_path(qid, '.qtn'), dest)
+        orig = meta['original_path']
+        base, ext = os.path.splitext(orig)
+        candidates = [orig, f'{base}.restored{ext}'] + [
+            f'{base}.restored.{i}{ext}' for i in range(1, 100)
+        ]
+        src_path = self._safe_path(qid, '.qtn')
+        src_fd = self._open_regular_nofollow(src_path)
+        dst_fd = None
+        dest = None
+        try:
+            for cand in candidates:
+                if os.path.lexists(cand):
+                    continue
+                try:
+                    dst_fd = self._open_exclusive_nofollow(cand)
+                    dest = cand
+                    break
+                except FileExistsError:
+                    continue
+            if dst_fd is None or dest is None:
+                raise FileExistsError(f'Could not allocate safe restore path for {orig}')
+        except Exception:
+            os.close(src_fd)
+            raise
+        self._xor_copy_fds(src_fd, dst_fd)
         self._remove(qid)
         logger.info(f'Restored quarantine item {qid} to {dest}')
         return dest

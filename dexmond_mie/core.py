@@ -1,5 +1,6 @@
 import os
 import re
+import stat
 import time
 import zipfile
 import tarfile
@@ -50,8 +51,10 @@ MAX_UNCOVERED_TAR_HEADER_BYTES = 4096
 OVERLAY_ENTROPY_MIN_BYTES = 4096
 # Archive scanning limits (guard against zip bombs)
 MAX_ARCHIVE_MEMBERS = 200
+MAX_ARCHIVE_ENTRIES = MAX_ARCHIVE_MEMBERS * 4
 MAX_ARCHIVE_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
+ARCHIVE_READ_CHUNK_BYTES = 64 * 1024
 # Nested archives (a zip inside a zip) are opened up to this depth. The member
 # and byte limits above are a budget for the WHOLE scan, shared by all
 # nesting levels, so nesting cannot multiply the work.
@@ -93,12 +96,20 @@ class Engine:
             _budget = {'members': MAX_ARCHIVE_MEMBERS, 'bytes': MAX_ARCHIVE_TOTAL_BYTES}
         start_time = time.time()
         logger.info(f'Scanning file: {file_path}')
-        if not os.path.exists(file_path):
+        try:
+            st = os.lstat(file_path)
+        except FileNotFoundError:
             return {'error': 'File not found'}
+        except OSError as e:
+            return {'error': f'Cannot access file: {e}'}
+        if stat.S_ISLNK(st.st_mode):
+            return {'error': 'Refusing to scan symlink'}
+        if not stat.S_ISREG(st.st_mode):
+            return {'error': 'Refusing to scan non-regular file'}
         results = {
             'filename': os.path.basename(file_path),
             'path': file_path,
-            'size': os.path.getsize(file_path),
+            'size': st.st_size,
             'hashes': calculate_hashes(file_path),
             'scan_time': 0,
             'verdict': 'UNKNOWN',
@@ -642,9 +653,9 @@ class Engine:
             is_zip = False
         try:
             if is_zip:
-                Engine._extract_zip(file_path, _target, _take, extracted, reasons)
+                Engine._extract_zip(file_path, _target, budget, extracted, reasons)
             elif tarfile.is_tarfile(file_path):
-                Engine._extract_tar(file_path, _target, _take, extracted, reasons)
+                Engine._extract_tar(file_path, _target, budget, extracted, reasons)
             else:
                 reasons.append('not a zip or tar archive')
         except Exception as e:  # noqa: BLE001 - a crafted archive must not drop the scan
@@ -653,7 +664,55 @@ class Engine:
         return extracted, coverage
 
     @staticmethod
-    def _extract_zip(file_path, _target, _take, extracted, reasons):
+    def _stream_member(src, out_path: str, budget: Dict[str, int],
+                       reasons: list, member_name: str):
+        '''Streams one archive member in bounded chunks, deducting actual
+        decompressed bytes from budget so spoofed central-directory sizes
+        cannot bypass MAX_ARCHIVE_MEMBER_BYTES or MAX_ARCHIVE_TOTAL_BYTES.
+        Returns ('ok', written), ('oversize', written), or ('exhausted', written).'''
+        if budget['members'] <= 0 or budget['bytes'] <= 0:
+            reasons.append('member/byte budget exhausted')
+            return 'exhausted', 0
+        budget['members'] -= 1
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        written = 0
+        try:
+            with open(out_path, 'wb') as dst:
+                while True:
+                    chunk = src.read(ARCHIVE_READ_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    chunk_len = len(chunk)
+                    if written + chunk_len > MAX_ARCHIVE_MEMBER_BYTES:
+                        reasons.append(f'member over size limit: {member_name}')
+                        dst.close()
+                        try:
+                            os.unlink(out_path)
+                        except OSError:
+                            pass
+                        return 'oversize', written
+                    if chunk_len > budget['bytes']:
+                        budget['bytes'] = 0
+                        reasons.append('member/byte budget exhausted')
+                        dst.close()
+                        try:
+                            os.unlink(out_path)
+                        except OSError:
+                            pass
+                        return 'exhausted', written
+                    budget['bytes'] -= chunk_len
+                    written += chunk_len
+                    dst.write(chunk)
+        except Exception:
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
+            raise
+        return 'ok', written
+
+    @staticmethod
+    def _extract_zip(file_path, _target, budget, extracted, reasons):
         with zipfile.ZipFile(file_path) as zf:
             infos = zf.infolist()
             try:
@@ -665,6 +724,9 @@ class Engine:
             for info in infos[:MAX_ARCHIVE_MEMBERS]:
                 if info.is_dir():
                     continue
+                if info.file_size < 0:
+                    reasons.append(f'invalid member size: {info.filename}')
+                    continue
                 if info.file_size > MAX_ARCHIVE_MEMBER_BYTES:
                     reasons.append(f'member over size limit: {info.filename}')
                     continue
@@ -672,23 +734,36 @@ class Engine:
                 if not out:
                     reasons.append(f'unsafe member path: {info.filename}')
                     continue
-                if not _take(info.file_size):
+                if budget['members'] <= 0 or info.file_size > budget['bytes']:
                     reasons.append('member/byte budget exhausted')
                     break
                 try:
-                    os.makedirs(os.path.dirname(out), exist_ok=True)
-                    with zf.open(info) as src, open(out, 'wb') as dst:
-                        dst.write(src.read(MAX_ARCHIVE_MEMBER_BYTES))
+                    with zf.open(info) as src:
+                        status, written = Engine._stream_member(
+                            src, out, budget, reasons, info.filename)
+                    if status == 'exhausted':
+                        break
+                    if status != 'ok':
+                        continue
+                    if written != info.file_size:
+                        reasons.append(
+                            f'member size mismatch: {info.filename} '
+                            f'(declared {info.file_size}, actual {written})')
                     extracted.append((info.filename, out))
                 except Exception as e:  # noqa: BLE001
                     reasons.append(f'member extraction failed: {info.filename} ({type(e).__name__})')
 
     @staticmethod
-    def _extract_tar(file_path, _target, _take, extracted, reasons):
+    def _extract_tar(file_path, _target, budget, extracted, reasons):
         header_overhead = 0
+        entries_seen = 0
         with tarfile.open(file_path) as tf:
             stopped = False
             while True:
+                if entries_seen >= MAX_ARCHIVE_ENTRIES:
+                    reasons.append(f'more than {MAX_ARCHIVE_ENTRIES} tar entries inspected')
+                    stopped = True
+                    break
                 try:
                     member = tf.next()
                 except Exception as e:  # noqa: BLE001
@@ -697,12 +772,20 @@ class Engine:
                     break
                 if member is None:
                     break
+                entries_seen += 1
+                if getattr(tf, 'offset', 0) > MAX_ARCHIVE_TOTAL_BYTES:
+                    reasons.append('tar stream exceeded total byte budget')
+                    stopped = True
+                    break
                 # pax / GNU long-name headers before the member's own header
                 header_overhead += max(0, member.offset_data - member.offset - 512)
                 if member.isdir():
                     continue
                 if not member.isfile():
                     reasons.append(f'non-regular member: {member.name}')
+                    continue
+                if member.size < 0:
+                    reasons.append(f'invalid member size: {member.name}')
                     continue
                 if member.size > MAX_ARCHIVE_MEMBER_BYTES:
                     reasons.append(f'member over size limit: {member.name}')
@@ -711,18 +794,27 @@ class Engine:
                 if not out:
                     reasons.append(f'unsafe member path: {member.name}')
                     continue
-                if not _take(member.size):
+                if budget['members'] <= 0 or member.size > budget['bytes']:
                     reasons.append('member/byte budget exhausted')
                     stopped = True
                     break
                 try:
-                    os.makedirs(os.path.dirname(out), exist_ok=True)
                     extracted_file = tf.extractfile(member)
                     if extracted_file is None:
                         reasons.append(f'member not readable: {member.name}')
                         continue
-                    with extracted_file as src, open(out, 'wb') as dst:
-                        dst.write(src.read(MAX_ARCHIVE_MEMBER_BYTES))
+                    with extracted_file as src:
+                        status, written = Engine._stream_member(
+                            src, out, budget, reasons, member.name)
+                    if status == 'exhausted':
+                        stopped = True
+                        break
+                    if status != 'ok':
+                        continue
+                    if written != member.size:
+                        reasons.append(
+                            f'member size mismatch: {member.name} '
+                            f'(declared {member.size}, actual {written})')
                     extracted.append((member.name, out))
                     # the block padding after the member's data must be zero
                     pad = (-member.size) % 512
