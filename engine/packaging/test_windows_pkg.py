@@ -392,7 +392,8 @@ def check_ui_single_instance(install_dir: Path) -> tuple[bool, str]:
     before = [pid for name, pid in running_mie_or_unins_processes() if name.lower() == "mie-ui.exe"]
     if before:
         return False, f"mie-ui.exe already running before the check: {before}"
-    first = subprocess.Popen(args, cwd=str(install_dir), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    first_err = tempfile.TemporaryFile()  # r-01 F3: a file, not an undrained pipe
+    first = subprocess.Popen(args, cwd=str(install_dir), stdout=subprocess.DEVNULL, stderr=first_err)
     try:
         listening = False
         for _ in range(300):
@@ -403,7 +404,9 @@ def check_ui_single_instance(install_dir: Path) -> tuple[bool, str]:
                 break
             time.sleep(0.1)
         if not listening:
-            err = first.stderr.read().decode("utf-8", "replace") if first.poll() is not None and first.stderr else ""
+            first_err.flush()
+            first_err.seek(0)
+            err = first_err.read().decode("utf-8", "replace")
             return False, f"the first mie-ui.exe never listened on {ui_pipe} (exit {first.poll()}; {err.strip()})"
 
         try:
@@ -426,6 +429,7 @@ def check_ui_single_instance(install_dir: Path) -> tuple[bool, str]:
         if first.poll() is None:
             first.kill()
             first.wait(timeout=10)
+        first_err.close()
 
 
 def wait_for_uninstall_finish(install_dir: Path, start_menu_dir: Path, timeout_sec: float = 30.0) -> None:

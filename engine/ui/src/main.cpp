@@ -108,8 +108,10 @@ int main(int argc, char** argv) {
             splash->start();
         }
         exit_code = QApplication::exec();
+        // Stop listening before the window goes (r-01 F2): from here a new launch finds the endpoint
+        // free and opens its own window, instead of being told "shown" by a window that is closing.
+        listener.reset();  // joins the listener thread; show requests posted after exec() never run
         window_for_show = nullptr;
     }
-    listener.reset();  // joins the listener thread; show requests posted after exec() never run
     return exit_code;
 }

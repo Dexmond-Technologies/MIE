@@ -388,9 +388,13 @@ def check_ui_single_instance(ui_bin: Path) -> tuple[bool, str]:
         ui_socket = endpoint + ".ui"
         args = [str(ui_bin), "--endpoint", endpoint, "--no-splash"]
         env = dict(os.environ, DISPLAY=display, QT_QPA_PLATFORM="xcb")
+        if x_socket.exists():  # r-01 F4: never attach to an X server this check did not start
+            return False, f"{x_socket} exists before the check: display {display} is already in use"
+        first_err_path = Path(tmp) / "first-mie-ui.stderr"  # r-01 F3: a file, not an undrained pipe
         x_server = subprocess.Popen([xvfb, display, "-nolisten", "tcp", "-screen", "0", "1280x800x24"],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         first = None
+        first_err = open(first_err_path, "wb")
         try:
             for _ in range(100):
                 if x_socket.exists() or x_server.poll() is not None:
@@ -399,7 +403,7 @@ def check_ui_single_instance(ui_bin: Path) -> tuple[bool, str]:
             if not x_socket.exists():
                 return False, f"Xvfb {display} did not start (exit {x_server.poll()})"
 
-            first = subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            first = subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=first_err)
             listening = False
             for _ in range(300):
                 if first.poll() is not None:
@@ -414,7 +418,8 @@ def check_ui_single_instance(ui_bin: Path) -> tuple[bool, str]:
                 finally:
                     probe.close()
             if not listening:
-                err = first.stderr.read().decode("utf-8", "replace") if first.poll() is not None and first.stderr else ""
+                first_err.flush()
+                err = first_err_path.read_bytes().decode("utf-8", "replace")
                 return False, f"the first mie-ui never listened on {ui_socket} (exit {first.poll()}; {err.strip()})"
 
             try:
@@ -449,6 +454,7 @@ def check_ui_single_instance(ui_bin: Path) -> tuple[bool, str]:
             if x_server.poll() is None:
                 x_server.kill()
                 x_server.wait(timeout=10)
+            first_err.close()
 
 
 def snapshot_system_tree() -> set[str]:
