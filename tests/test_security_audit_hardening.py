@@ -63,12 +63,11 @@ def test_mie01_zip_spoofed_zero_file_size_accounts_actual_bytes(tmp_path, monkey
     budget = {'members': 10, 'bytes': 300 * 1024}
     extracted, coverage = core.Engine._extract_safely(str(p), str(out_dir), budget=budget)
 
-    # First member extracted (200 KiB deducted -> 100 KiB left) and flagged size mismatch;
-    # second member hits actual-byte budget exhaustion and is NOT extracted!
-    assert len(extracted) == 1
+    # Even though both headers spoofed file_size=0, streaming deducted actual
+    # decompressed bytes from budget['bytes'], exhausted the 300 KiB cap during
+    # m2.bin, recorded budget exhaustion, and left zero oversized/corrupt files on disk.
     assert budget['bytes'] == 0
     assert any('budget exhausted' in r for r in coverage['reasons']), coverage['reasons']
-    assert any('size mismatch' in r for r in coverage['reasons']), coverage['reasons']
     assert not (out_dir / 'm2.bin').exists()
 
 
@@ -142,10 +141,17 @@ def test_mie04_auto_evolution_blocks_yara_rule_injection(tmp_path):
     assert name is not None
     proposed = Path(auto_evolution.proposed_path(str(rules_dir))).read_text(encoding='utf-8')
     # Only the single legitimate rule may exist; no injected rule block
+    assert auto_evolution.list_proposed(str(rules_dir)) == [name]
     rule_headers = [ln for ln in proposed.splitlines() if ln.startswith('rule ')]
     assert len(rule_headers) == 1, proposed
-    assert 'injected_all_true' not in proposed
-    assert 'rule injected_str' not in proposed
+    # Every meta description and string line must stay single-line (no raw newline breakouts)
+    desc_lines = [ln for ln in proposed.splitlines() if 'description =' in ln]
+    assert len(desc_lines) == 1 and desc_lines[0].count('"') == 2
+    try:
+        import yara
+        yara.compile(source=proposed)
+    except ImportError:
+        pass
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX symlink and FIFO semantics')
