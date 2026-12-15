@@ -5,9 +5,12 @@
 
 #include <QApplication>
 #include <QGuiApplication>
+#include <QMessageBox>
+#include <QMetaObject>
 
 #include "arctic_theme.hpp"
 #include "main_window.hpp"
+#include "single_instance.hpp"
 #include "splash_screen.hpp"
 #include "ui_strings.hpp"
 
@@ -36,18 +39,77 @@ int main(int argc, char** argv) {
         }
     }
 
-    mie::ui::MainWindow window(std::move(options));
-    std::unique_ptr<mie::ui::ArcticSplashScreen> splash;
-    if (skip_splash) {
-        window.show();
+    // One window per user: before the splash and before MainWindow (which may start the service),
+    // so a second launch shows no window at all (owner bug B-7154; plan accepted by r-01, B-7158).
+    std::string ui_endpoint_error;
+    const mie::channel::Endpoint ui_endpoint = mie::ui::ui_endpoint_for(options.endpoint_override, ui_endpoint_error);
+    mie::ui::InstanceClaim claim;
+    if (ui_endpoint.name.empty()) {
+        claim.role = mie::ui::InstanceRole::Unguarded;
+        claim.detail = ui_endpoint_error;
     } else {
-        splash = std::make_unique<mie::ui::ArcticSplashScreen>(2200);
-        QObject::connect(splash.get(), &mie::ui::ArcticSplashScreen::finished, &window, [&window]() {
-            window.show();
-            window.raise();
-            window.activateWindow();
-        });
-        splash->start();
+        claim = mie::ui::claim_single_instance(ui_endpoint);
     }
-    return QApplication::exec();
+    switch (claim.role) {
+        case mie::ui::InstanceRole::ShownExisting:
+            std::fprintf(stderr, "%s\n", mie::ui::strings::kSecondLaunchShown);
+            return 0;
+        case mie::ui::InstanceRole::ExistingNotAnswering:
+            std::fprintf(stderr, "%s (%s)\n", mie::ui::strings::kSecondLaunchNotAnswering, claim.detail.c_str());
+            QMessageBox::warning(nullptr, QString::fromUtf8(mie::ui::strings::kProductName),
+                                 QString::fromUtf8(mie::ui::strings::kAlreadyOpenNotAnsweringDialog));
+            return 4;
+        case mie::ui::InstanceRole::Unguarded:
+            std::fprintf(stderr, "%s %s\n", mie::ui::strings::kSingleInstanceUnchecked, claim.detail.c_str());
+            break;
+        case mie::ui::InstanceRole::First:
+            break;
+    }
+
+    // A show request may arrive before the window exists or while the splash runs. It is handled on
+    // the GUI thread once the event loop runs; until the window is first shown it changes nothing,
+    // because the window is about to show anyway.
+    mie::ui::MainWindow* window_for_show = nullptr;
+    bool window_shown = false;
+    std::unique_ptr<mie::ui::InstanceListener> listener;
+    if (claim.server != nullptr) {
+        listener = std::make_unique<mie::ui::InstanceListener>(
+            std::move(claim.server), [&window_for_show, &window_shown]() {
+                QMetaObject::invokeMethod(
+                    qApp,
+                    [&window_for_show, &window_shown]() {
+                        std::fprintf(stderr, "%s\n", mie::ui::strings::kShownBySecondLaunch);
+                        std::fflush(stderr);
+                        if (window_for_show != nullptr && window_shown) {
+                            window_for_show->bringToFront();
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+    }
+
+    int exit_code = 0;
+    {
+        mie::ui::MainWindow window(std::move(options));
+        window_for_show = &window;
+        std::unique_ptr<mie::ui::ArcticSplashScreen> splash;
+        if (skip_splash) {
+            window.show();
+            window_shown = true;
+        } else {
+            splash = std::make_unique<mie::ui::ArcticSplashScreen>(2200);
+            QObject::connect(splash.get(), &mie::ui::ArcticSplashScreen::finished, &window,
+                             [&window, &window_shown]() {
+                                 window.show();
+                                 window.raise();
+                                 window.activateWindow();
+                                 window_shown = true;
+                             });
+            splash->start();
+        }
+        exit_code = QApplication::exec();
+        window_for_show = nullptr;
+    }
+    listener.reset();  // joins the listener thread; show requests posted after exec() never run
+    return exit_code;
 }

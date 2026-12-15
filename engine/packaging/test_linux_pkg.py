@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux packaging acceptance tests (L-1 through L-8, plus Debian 13 container mode).
+"""Linux packaging acceptance tests (L-1 through L-10, plus Debian 13 container mode).
 
 Modes:
   - Default (`ubuntu-latest` host): runs L-1 through L-8 and reports `WITH_UI=ON`
@@ -20,6 +20,7 @@ import json
 import os
 import pwd
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -366,6 +367,87 @@ def run_normal_user_smoke(
     )
 
 
+SECOND_LAUNCH_LINE = "mie-ui: MIE is already open; showing that window"  # engine/ui/src/ui_strings.cpp
+
+
+def check_ui_single_instance(ui_bin: Path) -> tuple[bool, str]:
+    """L-10: the installed mie-ui started twice gives one process (owner bug B-7154, r-01 B-7158).
+
+    The package ships only Qt's xcb platform plugin, so both launches run on a private Xvfb display
+    (no TCP listener). Both use a test endpoint in a private temporary folder, so the window endpoint is
+    "<endpoint>.ui" there and no background service is started.
+    """
+    xvfb = shutil.which("Xvfb")
+    if xvfb is None:
+        return False, "Xvfb is not installed on this runner (the package ships only the xcb platform plugin)"
+    display = ":97"
+    x_socket = Path(f"/tmp/.X11-unix/X{display[1:]}")
+    with tempfile.TemporaryDirectory(prefix="mie-ui-one-") as tmp:
+        os.chmod(tmp, 0o700)
+        endpoint = str(Path(tmp) / "svc.sock")
+        ui_socket = endpoint + ".ui"
+        args = [str(ui_bin), "--endpoint", endpoint, "--no-splash"]
+        env = dict(os.environ, DISPLAY=display, QT_QPA_PLATFORM="xcb")
+        x_server = subprocess.Popen([xvfb, display, "-nolisten", "tcp", "-screen", "0", "1280x800x24"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        first = None
+        try:
+            for _ in range(100):
+                if x_socket.exists() or x_server.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if not x_socket.exists():
+                return False, f"Xvfb {display} did not start (exit {x_server.poll()})"
+
+            first = subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            listening = False
+            for _ in range(300):
+                if first.poll() is not None:
+                    break
+                probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    probe.connect(ui_socket)  # sends nothing; the window drops it unanswered
+                    listening = True
+                    break
+                except OSError:
+                    time.sleep(0.1)
+                finally:
+                    probe.close()
+            if not listening:
+                err = first.stderr.read().decode("utf-8", "replace") if first.poll() is not None and first.stderr else ""
+                return False, f"the first mie-ui never listened on {ui_socket} (exit {first.poll()}; {err.strip()})"
+
+            second = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+            if second.returncode != 0 or SECOND_LAUNCH_LINE not in second.stderr:
+                return False, f"second launch: rc={second.returncode} stderr={second.stderr.strip()!r}"
+            time.sleep(0.5)
+            if first.poll() is not None:
+                return False, f"the first window exited ({first.returncode}) after the second launch"
+            running = []
+            for pid_entry in os.listdir("/proc"):
+                if not pid_entry.isdigit():
+                    continue
+                try:
+                    cmdline = Path(f"/proc/{pid_entry}/cmdline").read_bytes().split(b"\0")
+                except OSError:
+                    continue
+                if cmdline and cmdline[0].endswith(b"mie-ui") and endpoint.encode() in cmdline:
+                    running.append(int(pid_entry))
+            if running != [first.pid]:
+                return False, f"mie-ui processes on the test endpoint: {running}, expected only {first.pid}"
+            return True, (
+                f"installed {ui_bin} started twice on Xvfb {display}: the second exited 0 ({SECOND_LAUNCH_LINE!r}), "
+                f"one mie-ui process runs (pid {first.pid}); test endpoint in a private temporary folder"
+            )
+        finally:
+            if first is not None and first.poll() is None:
+                first.kill()
+                first.wait(timeout=10)
+            if x_server.poll() is None:
+                x_server.kill()
+                x_server.wait(timeout=10)
+
+
 def snapshot_system_tree() -> set[str]:
     """Snapshot filesystem paths outside ephemeral/virtual/workspace mounts."""
     prune_Exact = {
@@ -567,6 +649,15 @@ def verify_deb_lifecycle(deb_path: Path, prefix: str = "") -> None:
         l4_detail = (sub.stdout.strip() + " " + sub.stderr.strip()).strip()
 
     record(tag("L-4"), "PASS" if l4_ok else "FAIL", l4_detail)
+
+    # ---- L-10 (one MIE window per user; ubuntu-latest host only) ----------------------
+    if not prefix:
+        installed_ui = Path("/opt/dexmond-mie/mie-ui")
+        if installed_ui.is_file():
+            l10_ok, l10_detail = check_ui_single_instance(installed_ui)
+            record("L-10", "PASS" if l10_ok else "FAIL", l10_detail)
+        else:
+            record("L-10", "NOT RUN", "mie-ui is not installed (WITH_UI=OFF)")
 
     # ---- L-5 -------------------------------------------------------------------------
     l5_errors: list[str] = []

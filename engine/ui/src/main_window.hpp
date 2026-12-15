@@ -121,6 +121,9 @@ public:
     QString trayTooltipText() const;
 
 public slots:
+    // Shows the window from the tray or from behind other windows: the tray's "Open window" action,
+    // a click on the tray icon, and a second launch of mie-ui (single_instance.hpp) all call this.
+    void bringToFront();
     void refreshStatus();
     void refreshQuarantine();
     void refreshTrusted();

@@ -11,6 +11,13 @@ extern const char* const kSettingsOrg;
 extern const char* const kSettingsApp;
 extern const char* const kCliUsage;
 
+// One window per user (single_instance.hpp)
+extern const char* const kSecondLaunchShown;
+extern const char* const kSecondLaunchNotAnswering;
+extern const char* const kAlreadyOpenNotAnsweringDialog;
+extern const char* const kShownBySecondLaunch;
+extern const char* const kSingleInstanceUnchecked;
+
 // Header & workstation chrome
 extern const char* const kHeaderBrand;
 extern const char* const kHeaderSubtitle;
@@ -150,6 +157,6 @@ struct NamedText {
 };
 
 // Every user-facing text constant for automated word auditing (T-8).
-std::array<NamedText, 121> all_texts();
+std::array<NamedText, 126> all_texts();
 
 }  // namespace mie::ui::strings

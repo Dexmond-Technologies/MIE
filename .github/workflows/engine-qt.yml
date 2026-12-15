@@ -1,7 +1,7 @@
 # MIE stage 1 Qt 6 window and tray (mie-ui), built and tested on GitHub runners only.
 # - build-test: Ubuntu (GCC) and Windows (MSVC): pinned Qt 6.8.3 dynamic libraries (Core, Gui,
 #   Widgets), pinned vcpkg commit (nlohmann-json), warnings as errors, headless Qt Test
-#   acceptance suite T-1 through T-14 (QT_QPA_PLATFORM=offscreen). T-2 and T-9 run against the
+#   acceptance suite T-1 through T-19 (QT_QPA_PLATFORM=offscreen). T-2 and T-9 run against the
 #   engine's real mie-service, built and staged as a release is by engine/packaging/stage.py.
 # - sanitize: Ubuntu, Debug + AddressSanitizer + UndefinedBehaviorSanitizer, same acceptance suite.
 # Only actions/checkout, actions/setup-python and actions/cache are used, pinned identically to engine.yml.

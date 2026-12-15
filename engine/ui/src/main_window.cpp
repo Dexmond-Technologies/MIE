@@ -943,19 +943,13 @@ void MainWindow::setupTray() {
     tray_menu_->addSeparator();
     tray_quit_action_ = tray_menu_->addAction(from_u8(strings::kTrayMenuQuit));
 
-    connect(tray_open_action_, &QAction::triggered, this, [this]() {
-        showNormal();
-        raise();
-        activateWindow();
-    });
+    connect(tray_open_action_, &QAction::triggered, this, &MainWindow::bringToFront);
     connect(tray_refresh_action_, &QAction::triggered, this, &MainWindow::refreshStatus);
     connect(tray_quit_action_, &QAction::triggered, this, &MainWindow::quitProgram);
     connect(tray_icon_, &QSystemTrayIcon::activated, this,
             [this](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
-                    showNormal();
-                    raise();
-                    activateWindow();
+                    bringToFront();
                 }
             });
 
@@ -964,6 +958,12 @@ void MainWindow::setupTray() {
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
         tray_icon_->show();
     }
+}
+
+void MainWindow::bringToFront() {
+    showNormal();
+    raise();
+    activateWindow();
 }
 
 void MainWindow::updateTrayText(const QString& text) {

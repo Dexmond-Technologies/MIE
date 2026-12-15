@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Windows packaging acceptance tests (P-1 through P-9, plus WITH_UI=ON status).
+"""Windows packaging acceptance tests (P-1 through P-12, plus WITH_UI=ON status).
 
 Runs on the GitHub Actions `windows-latest` runner against the staged install tree
 and the built Inno Setup per-user installer. Prints one clear status line per case:
@@ -370,6 +370,59 @@ def running_mie_or_unins_processes() -> list[tuple[str, int]]:
                 except ValueError:
                     procs.append((name, -1))
     return procs
+
+
+SECOND_LAUNCH_LINE = "mie-ui: MIE is already open; showing that window"  # engine/ui/src/ui_strings.cpp
+
+
+def check_ui_single_instance(install_dir: Path) -> tuple[bool, str]:
+    """P-12: the installed mie-ui.exe started twice gives one process (owner bug B-7154, r-01 B-7158).
+
+    Both launches use a test endpoint of their own (a pipe name with this test's pid), so the window
+    endpoint is "<endpoint>.ui" and no background service is started. The windows use Qt's installed
+    qwindows platform plugin in the runner's session.
+    """
+    ui_exe = install_dir / "mie-ui.exe"
+    endpoint = rf"\\.\pipe\DexmondMIE.pkgtest.{os.getpid()}"
+    ui_pipe = endpoint + ".ui"
+    args = [str(ui_exe), "--endpoint", endpoint, "--no-splash"]
+    wait_named_pipe = ctypes.windll.kernel32.WaitNamedPipeW
+    wait_named_pipe.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+    wait_named_pipe.restype = wintypes.BOOL
+    before = [pid for name, pid in running_mie_or_unins_processes() if name.lower() == "mie-ui.exe"]
+    if before:
+        return False, f"mie-ui.exe already running before the check: {before}"
+    first = subprocess.Popen(args, cwd=str(install_dir), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        listening = False
+        for _ in range(300):
+            if first.poll() is not None:
+                break
+            if wait_named_pipe(ui_pipe, 100):  # waits for a free instance; does not connect
+                listening = True
+                break
+            time.sleep(0.1)
+        if not listening:
+            err = first.stderr.read().decode("utf-8", "replace") if first.poll() is not None and first.stderr else ""
+            return False, f"the first mie-ui.exe never listened on {ui_pipe} (exit {first.poll()}; {err.strip()})"
+
+        second = subprocess.run(args, cwd=str(install_dir), capture_output=True, text=True, timeout=30)
+        if second.returncode != 0 or SECOND_LAUNCH_LINE not in second.stderr:
+            return False, f"second launch: rc={second.returncode} stderr={second.stderr.strip()!r}"
+        time.sleep(0.5)
+        if first.poll() is not None:
+            return False, f"the first window exited ({first.returncode}) after the second launch"
+        running = [pid for name, pid in running_mie_or_unins_processes() if name.lower() == "mie-ui.exe"]
+        if running != [first.pid]:
+            return False, f"mie-ui.exe processes: {running}, expected only {first.pid}"
+        return True, (
+            f"installed mie-ui.exe started twice: the second exited 0 ({SECOND_LAUNCH_LINE!r}), one mie-ui.exe "
+            f"process runs (pid {first.pid}); test endpoint {endpoint}"
+        )
+    finally:
+        if first.poll() is None:
+            first.kill()
+            first.wait(timeout=10)
 
 
 def wait_for_uninstall_finish(install_dir: Path, start_menu_dir: Path, timeout_sec: float = 30.0) -> None:
@@ -852,6 +905,13 @@ def main() -> int:
         "PASS" if (deps_ok and run_ok) else "FAIL",
         f"{run_detail}; {deps_detail}",
     )
+
+    # ---- P-12 (one MIE window per user: the installed mie-ui.exe started twice) ------
+    if (install_dir / "mie-ui.exe").is_file():
+        p12_ok, p12_detail = check_ui_single_instance(install_dir)
+        record("P-12", "PASS" if p12_ok else "FAIL", p12_detail)
+    else:
+        record("P-12", "NOT RUN", "mie-ui.exe is not installed (WITH_UI=OFF)")
 
     # ---- P-10 (mie-worker AppContainer S-1-15-2-1 ACL & no forbidden test programs) --
     p10_ok, p10_detail = check_windows_worker_acl_and_forbidden(install_dir, stage_dir)

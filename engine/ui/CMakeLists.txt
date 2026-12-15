@@ -72,6 +72,8 @@ add_library(mie_ui_lib STATIC
   src/service_client.cpp
   src/main_window.hpp
   src/main_window.cpp
+  src/single_instance.hpp
+  src/single_instance.cpp
 )
 target_include_directories(mie_ui_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(mie_ui_lib PUBLIC
@@ -131,7 +133,7 @@ if(MIE_UI_BUILD_TESTS)
   # reach the job log, only the tests' own PASS lines did. The workflow prints the file afterwards.
   add_test(NAME mie_ui_acceptance COMMAND mie_ui_tests -o mie_ui_tests.txt,txt -o -,txt
            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-  set_tests_properties(mie_ui_acceptance PROPERTIES TIMEOUT 180)
+  set_tests_properties(mie_ui_acceptance PROPERTIES TIMEOUT 420)
   set_property(TEST mie_ui_acceptance PROPERTY ENVIRONMENT_MODIFICATION
     "QT_QPA_PLATFORM=set:offscreen"
     "MIE_UI_BIN=set:$<TARGET_FILE:mie-ui>"

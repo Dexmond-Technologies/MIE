@@ -42,6 +42,7 @@
 #include "main_window.hpp"
 #include "mie/channel/transport.hpp"
 #include "mie/result.hpp"
+#include "single_instance.hpp"
 #include "ui_strings.hpp"
 
 namespace mie::ui::test {
@@ -134,6 +135,63 @@ bool wait_for_service_ready(const mie::channel::Endpoint& ep, QProcess& proc, in
         QTest::qWait(50);
     }
     return false;
+}
+
+// ---- helpers for the one-window tests (T-15 .. T-19) ----------------------------------------------
+
+QStringList ui_launch_args(const mie::channel::Endpoint& service_endpoint) {
+    return {QStringLiteral("--endpoint"), QString::fromUtf8(service_endpoint.name.c_str()),
+            QStringLiteral("--no-splash")};
+}
+
+mie::channel::Endpoint ui_endpoint_of(const mie::channel::Endpoint& service_endpoint) {
+    std::string error;
+    return mie::ui::ui_endpoint_for(service_endpoint.name, error);
+}
+
+// True once a window listens on its endpoint. The probe connection sends nothing and closes, which
+// the window's listener drops without an answer.
+bool wait_ui_listening(const mie::channel::Endpoint& ui_endpoint, QProcess& proc, int max_ms = 15000) {
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < max_ms) {
+        std::string err;
+        mie::channel::ConnectStatus st = mie::channel::ConnectStatus::Error;
+        auto conn = mie::channel::connect(ui_endpoint, st, err);
+        if (conn != nullptr && st == mie::channel::ConnectStatus::Ok) {
+            return true;
+        }
+        if (proc.state() == QProcess::NotRunning) {
+            return false;
+        }
+        QTest::qWait(50);
+    }
+    return false;
+}
+
+// Collects the process's standard error into `collected` until it contains `text` or max_ms pass.
+bool wait_stderr_contains(QProcess& proc, QString& collected, const char* text, int max_ms = 10000) {
+    const QString wanted = QString::fromUtf8(text);
+    QElapsedTimer waited;
+    waited.start();
+    while (true) {
+        collected += QString::fromUtf8(proc.readAllStandardError());
+        if (collected.contains(wanted)) {
+            return true;
+        }
+        if (waited.elapsed() >= max_ms || proc.state() == QProcess::NotRunning) {
+            collected += QString::fromUtf8(proc.readAllStandardError());
+            return collected.contains(wanted);
+        }
+        QTest::qWait(50);
+    }
+}
+
+void stop_ui(QProcess& proc) {
+    if (proc.state() != QProcess::NotRunning) {
+        proc.kill();
+        proc.waitForFinished(10000);
+    }
 }
 
 mie::ScanResult base_result() {
@@ -1484,6 +1542,177 @@ void MieUiAcceptanceTests::test_T14_rules_degraded_off_and_refusal() {
 
     report_case("PASS", "T-14",
                 "DEGRADED/OFF with not_fully_scanned shown with visible rule-set state; scanned+DEGRADED refused by mie::from_json and shown as not-understood");
+}
+
+// One window per user (owner bug B-7154, plan accepted by r-01 B-7158). Real mie-ui processes on a
+// test endpoint of their own: --endpoint gives the window endpoint "<endpoint>.ui".
+void MieUiAcceptanceTests::test_T15_second_launch_shows_first() {
+    TestEndpoint ep("t15_two");
+    const mie::channel::Endpoint ui_ep = ui_endpoint_of(ep.endpoint);
+    QVERIFY(!ui_ep.name.empty());
+
+    QProcess first;
+    first.start(mie_ui_bin_, ui_launch_args(ep.endpoint));
+    QVERIFY2(first.waitForStarted(5000), "first mie-ui failed to start");
+    QVERIFY2(wait_ui_listening(ui_ep, first), "first mie-ui never listened on its window endpoint");
+
+    QElapsedTimer second_time;
+    second_time.start();
+    QProcess second;
+    second.start(mie_ui_bin_, ui_launch_args(ep.endpoint));
+    QVERIFY2(second.waitForStarted(5000), "second mie-ui failed to start");
+    QVERIFY2(second.waitForFinished(10000), "second mie-ui did not exit: a second window stayed open");
+    const qint64 second_ms = second_time.elapsed();
+    const QString second_err = QString::fromUtf8(second.readAllStandardError());
+    QCOMPARE(second.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(second.exitCode() == 0, qPrintable(QStringLiteral("second exit code ") +
+                                                 QString::number(second.exitCode()) + QStringLiteral(": ") + second_err));
+    QVERIFY2(second_err.contains(QString::fromUtf8(strings::kSecondLaunchShown)), qPrintable(second_err));
+
+    QString first_err;
+    QVERIFY2(wait_stderr_contains(first, first_err, strings::kShownBySecondLaunch),
+             qPrintable(QStringLiteral("first window did not get the show request: ") + first_err));
+    QCOMPARE(first.state(), QProcess::Running);
+
+    stop_ui(first);
+    report_case("PASS", "T-15",
+                "second launch exited 0 in " + std::to_string(second_ms) +
+                    " ms without a window; the first window got the show request and kept running");
+}
+
+void MieUiAcceptanceTests::test_T16_hidden_window_comes_back() {
+    // Offscreen has no system tray, so the hidden-in-tray case runs in this process (r-01 A3): the
+    // window hides on close, then the same listener and the same bringToFront a second launch uses.
+    TestEndpoint ep("t16_tray");
+    MainWindowOptions opts = base_window_options(ep.endpoint.name);
+    opts.tray_available_override = true;
+    MainWindow w(opts);
+    w.show();
+    w.close();
+    QVERIFY2(!w.isVisible(), "closing with a tray icon must hide the window");
+
+    const mie::channel::Endpoint ui_ep = ui_endpoint_of(ep.endpoint);
+    mie::ui::InstanceClaim claim = mie::ui::claim_single_instance(ui_ep);
+    QVERIFY2(claim.role == mie::ui::InstanceRole::First, claim.detail.c_str());
+    std::atomic<int> show_requests{0};
+    mie::ui::InstanceListener listener(std::move(claim.server), [&w, &show_requests]() {
+        ++show_requests;
+        QMetaObject::invokeMethod(&w, [&w]() { w.bringToFront(); }, Qt::QueuedConnection);
+    });
+
+    // Anything but the exact {"op":"show"} request is dropped without an answer (r-01 A4).
+    {
+        std::string err;
+        auto conn = mie::channel::connect(ui_ep, err);
+        QVERIFY2(conn != nullptr, err.c_str());
+        mie::channel::Message wrong;
+        wrong.id = 7;
+        wrong.type = mie::channel::MessageType::Request;
+        wrong.op = "show";
+        wrong.body = nlohmann::json{{"extra", 1}};
+        QVERIFY2(conn->send(wrong, err), err.c_str());
+        mie::channel::Message answer;
+        QVERIFY2(!conn->receive(answer, 2000, err), "a show request with a body must get no answer");
+    }
+    QTest::qWait(200);
+    QCOMPARE(show_requests.load(), 0);
+    QVERIFY2(!w.isVisible(), "a dropped request must not show the window");
+
+    // A second claim from this process is refused by the channel's own guard and asks the first.
+    mie::ui::InstanceClaim second = mie::ui::claim_single_instance(ui_ep);
+    QVERIFY2(second.role == mie::ui::InstanceRole::ShownExisting, second.detail.c_str());
+    QVERIFY(second.server == nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(w.isVisible(), 5000);
+    QCOMPARE(show_requests.load(), 1);
+
+    report_case("PASS", "T-16",
+                "window hidden to the tray came back on a show request; a malformed request was dropped unanswered");
+}
+
+void MieUiAcceptanceTests::test_T17_crash_leaves_no_stale_lock() {
+    TestEndpoint ep("t17_crash");
+    const mie::channel::Endpoint ui_ep = ui_endpoint_of(ep.endpoint);
+
+    QProcess crashed;
+    crashed.start(mie_ui_bin_, ui_launch_args(ep.endpoint));
+    QVERIFY2(crashed.waitForStarted(5000), "mie-ui failed to start");
+    QVERIFY2(wait_ui_listening(ui_ep, crashed), "mie-ui never listened on its window endpoint");
+    crashed.kill();  // SIGKILL on Linux, TerminateProcess on Windows: no clean-up code runs
+    QVERIFY(crashed.waitForFinished(10000));
+
+    QProcess next;
+    next.start(mie_ui_bin_, ui_launch_args(ep.endpoint));
+    QVERIFY2(next.waitForStarted(5000), "mie-ui after the crash failed to start");
+    QVERIFY2(wait_ui_listening(ui_ep, next), "the start after a crash did not become the window");
+    QTest::qWait(500);
+    QCOMPARE(next.state(), QProcess::Running);
+
+    QProcess again;
+    again.start(mie_ui_bin_, ui_launch_args(ep.endpoint));
+    QVERIFY2(again.waitForFinished(10000), "a launch after the new window did not exit");
+    QCOMPARE(again.exitCode(), 0);
+    QString next_err;
+    QVERIFY2(wait_stderr_contains(next, next_err, strings::kShownBySecondLaunch), qPrintable(next_err));
+
+    stop_ui(next);
+    report_case("PASS", "T-17",
+                "after a hard kill the next start became the window, and a further launch was sent to it");
+}
+
+void MieUiAcceptanceTests::test_T18_simultaneous_launches() {
+    constexpr int kRounds = 20;
+    for (int round = 0; round < kRounds; ++round) {
+        TestEndpoint ep("t18_race");
+        const mie::channel::Endpoint ui_ep = ui_endpoint_of(ep.endpoint);
+        QProcess a;
+        QProcess b;
+        a.start(mie_ui_bin_, ui_launch_args(ep.endpoint));
+        b.start(mie_ui_bin_, ui_launch_args(ep.endpoint));
+        QVERIFY(a.waitForStarted(5000));
+        QVERIFY(b.waitForStarted(5000));
+
+        QElapsedTimer waited;
+        waited.start();
+        while (a.state() != QProcess::NotRunning && b.state() != QProcess::NotRunning && waited.elapsed() < 15000) {
+            QTest::qWait(50);
+        }
+        const bool a_left = (a.state() == QProcess::NotRunning);
+        const bool b_left = (b.state() == QProcess::NotRunning);
+        QProcess& left = a_left ? a : b;
+        QProcess& stayed = a_left ? b : a;
+        const QString detail = QStringLiteral("round ") + QString::number(round);
+        QVERIFY2(a_left != b_left, qPrintable(detail + QStringLiteral(": not exactly one launch exited")));
+        QVERIFY2(left.exitStatus() == QProcess::NormalExit && left.exitCode() == 0,
+                 qPrintable(detail + QStringLiteral(": the launch that left exited ") +
+                            QString::number(left.exitCode()) + QStringLiteral(" ") +
+                            QString::fromUtf8(left.readAllStandardError())));
+        QVERIFY2(wait_ui_listening(ui_ep, stayed), qPrintable(detail + QStringLiteral(": the other is not the window")));
+        QTest::qWait(300);
+        QVERIFY2(stayed.state() == QProcess::Running, qPrintable(detail + QStringLiteral(": the window did not stay")));
+        stop_ui(stayed);
+        stop_ui(left);
+    }
+    report_case("PASS", "T-18",
+                std::to_string(kRounds) + " rounds of two launches at once: each time exactly one window stayed and the other exited 0");
+}
+
+void MieUiAcceptanceTests::test_T19_endpoints_isolated() {
+    TestEndpoint ep_a("t19_a");
+    TestEndpoint ep_b("t19_b");
+    QProcess a;
+    QProcess b;
+    a.start(mie_ui_bin_, ui_launch_args(ep_a.endpoint));
+    b.start(mie_ui_bin_, ui_launch_args(ep_b.endpoint));
+    QVERIFY(a.waitForStarted(5000));
+    QVERIFY(b.waitForStarted(5000));
+    QVERIFY2(wait_ui_listening(ui_endpoint_of(ep_a.endpoint), a), "window A did not listen");
+    QVERIFY2(wait_ui_listening(ui_endpoint_of(ep_b.endpoint), b), "window B did not listen");
+    QTest::qWait(500);
+    QCOMPARE(a.state(), QProcess::Running);
+    QCOMPARE(b.state(), QProcess::Running);
+    stop_ui(a);
+    stop_ui(b);
+    report_case("PASS", "T-19", "windows on two different endpoints both kept running");
 }
 
 }  // namespace mie::ui::test

@@ -11,6 +11,13 @@ const char* const kSettingsOrg = "Dexmond Technologies";
 const char* const kSettingsApp = "Dexmond MIE";
 const char* const kCliUsage = "usage: mie-ui [--endpoint NAME]";
 
+const char* const kSecondLaunchShown = "mie-ui: MIE is already open; showing that window";
+const char* const kSecondLaunchNotAnswering = "mie-ui: MIE is already open but not responding";
+const char* const kAlreadyOpenNotAnsweringDialog =
+    "MIE is already open but not responding. Quit it from its tray icon, or sign out and in again, then open MIE.";
+const char* const kShownBySecondLaunch = "mie-ui: shown again by a second launch";
+const char* const kSingleInstanceUnchecked = "mie-ui: could not check for another open MIE window; starting anyway:";
+
 const char* const kHeaderBrand = "DEXMOND MIE";
 const char* const kHeaderSubtitle = "Malware Inspection Engine";
 const char* const kHeaderVersionDefault = "V1.1.1";
@@ -143,12 +150,17 @@ const char* const kAboutOpenLicencesButton = "Open licence texts";
 const char* const kLicenceNotInstalled = "licence texts not installed";
 const char* const kLicenceOpened = "Opened licence texts folder.";
 
-std::array<NamedText, 121> all_texts() {
+std::array<NamedText, 126> all_texts() {
     return {{
         {"kProductName", kProductName},
         {"kSettingsOrg", kSettingsOrg},
         {"kSettingsApp", kSettingsApp},
         {"kCliUsage", kCliUsage},
+        {"kSecondLaunchShown", kSecondLaunchShown},
+        {"kSecondLaunchNotAnswering", kSecondLaunchNotAnswering},
+        {"kAlreadyOpenNotAnsweringDialog", kAlreadyOpenNotAnsweringDialog},
+        {"kShownBySecondLaunch", kShownBySecondLaunch},
+        {"kSingleInstanceUnchecked", kSingleInstanceUnchecked},
         {"kHeaderBrand", kHeaderBrand},
         {"kHeaderSubtitle", kHeaderSubtitle},
         {"kHeaderVersionDefault", kHeaderVersionDefault},

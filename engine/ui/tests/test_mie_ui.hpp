@@ -1,4 +1,4 @@
-// Headless Qt Test acceptance suite for Dexmond MIE (mie-ui): T-1 through T-14.
+// Headless Qt Test acceptance suite for Dexmond MIE (mie-ui): T-1 through T-19.
 #pragma once
 
 #include <QObject>
@@ -25,6 +25,11 @@ private slots:
     void test_T12_malformed_service_answers();
     void test_T13_held_by_other_account();
     void test_T14_rules_degraded_off_and_refusal();
+    void test_T15_second_launch_shows_first();
+    void test_T16_hidden_window_comes_back();
+    void test_T17_crash_leaves_no_stale_lock();
+    void test_T18_simultaneous_launches();
+    void test_T19_endpoints_isolated();
     void cleanupTestCase();
 
 private:
