@@ -3,6 +3,7 @@ import sys
 import json
 import logging
 import os
+import stat
 import time
 import threading
 
@@ -207,9 +208,15 @@ def run():
             return
         if os.path.isdir(target_path):
             print(f'''Scanning directory: {target_path}''')
-            for root, _, files in os.walk(target_path):
+            for root, _, files in os.walk(target_path, followlinks=False):
                 for file in files:
                     file_path = os.path.join(root, file)
+                    try:
+                        st = os.lstat(file_path)
+                    except OSError:
+                        continue
+                    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                        continue
                     results = engine.scan_file(file_path)
                     print_results(results, args.output)
             return
