@@ -263,7 +263,8 @@ jobs:
                 libglib2.0-0t64 libgl1-mesa-dev libegl1 libdbus-1-3 libfontconfig1 libfreetype6 \
                 libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-cursor0 libxcb-icccm4 \
                 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-                libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+                libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 \
+                libxkbcommon-dev
               # GCC 14 with -Werror kept: no warning is silenced
               # This script is in single quotes: no single quote may appear in it, not even in a
               # comment, or what follows it runs on the runner instead of in the container.
