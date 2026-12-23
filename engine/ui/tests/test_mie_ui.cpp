@@ -913,7 +913,7 @@ void MieUiAcceptanceTests::test_T07_about_and_limits() {
         "Checks Windows PE executables, Linux ELF static headers and sections, scripts, documents, and archives. "
         "Folder watching is off by default unless explicitly enabled.");
     const QString s_preview = QStringLiteral(
-        "Unsigned release build (v1.1.1). Verify published SHA256SUMS before installing.");
+        "Unsigned release build (v1.1.2). Verify published SHA256SUMS before installing.");
 
     QVERIFY2(about.contains(s_accounts), qPrintable(about));
     QVERIFY2(about.contains(s_scope), qPrintable(about));
