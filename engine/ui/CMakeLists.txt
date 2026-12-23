@@ -83,6 +83,15 @@ target_link_libraries(mie_ui_lib PUBLIC
   Qt6::Widgets
   Threads::Threads
 )
+# Linux: MainWindow::bringToFront gives the xcb plugin a fresh X server time through the plugin's native
+# resources, declared in Qt's qpa header (Qt::GuiPrivate). Qt is pinned at exactly 6.8.3 above, so this
+# interface cannot change under the build.
+if(UNIX AND NOT APPLE)
+  if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS GuiPrivate)
+  endif()
+  target_link_libraries(mie_ui_lib PRIVATE Qt6::GuiPrivate)
+endif()
 
 # ---- Window and tray program: mie-ui -----------------------------------------------
 add_executable(mie-ui src/main.cpp)

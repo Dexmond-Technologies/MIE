@@ -24,6 +24,16 @@
 #include <windows.h>
 #endif
 
+#if defined(__linux__)
+#include <cstdint>
+#include <cstdio>
+
+#include <QGuiApplication>
+#include <QScreen>
+#include <QWindow>
+#include <qpa/qplatformnativeinterface.h>
+#endif
+
 #include "arctic_theme.hpp"
 #include "text_sanitize.hpp"
 #include "ui_strings.hpp"
@@ -35,6 +45,42 @@ namespace {
 QString from_u8(const char* s) {
     return QString::fromUtf8(s);
 }
+
+#if defined(__linux__)
+// On X11 (and XWayland) GNOME's window manager refuses an activation whose X time is older than the user's
+// last input and only flags the window, leaving a minimised window minimised (owner hand check, MIE 1.1.2).
+// Qt's xcb plugin sends the last X event time this process saw, which is old when the request comes from a
+// second launch. So give Qt a fresh X server time first, through the xcb plugin's own native resources
+// "gettimestamp" (QXcbConnection::getTimestamp) and "setapptime" (QXcbConnection::setTime). Qt then uses it
+// for _NET_WM_USER_TIME and _NET_ACTIVE_WINDOW. Prints one line saying which happened. Other platforms: no-op.
+void refresh_x_server_time(QWindow* handle) {
+    if (QGuiApplication::platformName() != QStringLiteral("xcb")) {
+        return;
+    }
+    QPlatformNativeInterface* native = QGuiApplication::platformNativeInterface();
+    QScreen* screen = (handle != nullptr && handle->screen() != nullptr) ? handle->screen()
+                                                                          : QGuiApplication::primaryScreen();
+    std::uint32_t server_time = 0;
+    if (native != nullptr && screen != nullptr) {
+        server_time = static_cast<std::uint32_t>(
+            reinterpret_cast<std::uintptr_t>(native->nativeResourceForScreen(QByteArrayLiteral("gettimestamp"), screen)));
+    }
+    const QPlatformNativeInterface::NativeResourceForScreenFunction set_app_time =
+        (server_time != 0) ? native->nativeResourceFunctionForScreen(QByteArrayLiteral("setapptime")) : nullptr;
+    if (set_app_time == nullptr) {
+        std::fprintf(stderr, "%s\n", strings::kRaiseNoServerTime);
+        std::fflush(stderr);
+        return;
+    }
+    // The plugin returns setAppTime(QScreen*, xcb_timestamp_t) as a generic function pointer; xcb_timestamp_t is
+    // a 32-bit unsigned integer. The cast goes through void (*)(), the form compilers accept as "any function".
+    using SetAppTime = void (*)(QScreen*, std::uint32_t);
+    using AnyFunction = void (*)();
+    reinterpret_cast<SetAppTime>(reinterpret_cast<AnyFunction>(set_app_time))(screen, server_time);
+    std::fprintf(stderr, "%s %u\n", strings::kRaiseWithServerTime, static_cast<unsigned>(server_time));
+    std::fflush(stderr);
+}
+#endif
 
 QString sanitize_untrusted_text(std::string_view raw, std::size_t max_cp = kDefaultMaxDisplayCodepoints) {
     return sanitize_external_text(raw, max_cp);
@@ -961,6 +1007,9 @@ void MainWindow::setupTray() {
 }
 
 void MainWindow::bringToFront() {
+#if defined(__linux__)
+    refresh_x_server_time(windowHandle());
+#endif
     showNormal();
     raise();
     activateWindow();

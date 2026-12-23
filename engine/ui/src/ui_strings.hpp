@@ -17,6 +17,8 @@ extern const char* const kSecondLaunchNotAnswering;
 extern const char* const kAlreadyOpenNotAnsweringDialog;
 extern const char* const kShownBySecondLaunch;
 extern const char* const kSingleInstanceUnchecked;
+extern const char* const kRaiseWithServerTime;
+extern const char* const kRaiseNoServerTime;
 
 // Header & workstation chrome
 extern const char* const kHeaderBrand;
@@ -157,6 +159,6 @@ struct NamedText {
 };
 
 // Every user-facing text constant for automated word auditing (T-8).
-std::array<NamedText, 126> all_texts();
+std::array<NamedText, 128> all_texts();
 
 }  // namespace mie::ui::strings

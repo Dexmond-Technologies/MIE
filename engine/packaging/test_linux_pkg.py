@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import shutil
 import socket
 import stat
@@ -368,6 +369,8 @@ def run_normal_user_smoke(
 
 
 SECOND_LAUNCH_LINE = "mie-ui: MIE is already open; showing that window"  # engine/ui/src/ui_strings.cpp
+# kRaiseWithServerTime: the first window's raise took a fresh X server time (GNOME fix, MIE 1.1.2)
+RAISE_TIME_RE = re.compile(r"mie-ui: raise with a fresh X server time (\d+)")
 
 
 def check_ui_single_instance(ui_bin: Path) -> tuple[bool, str]:
@@ -443,9 +446,25 @@ def check_ui_single_instance(ui_bin: Path) -> tuple[bool, str]:
                     running.append(int(pid_entry))
             if running != [first.pid]:
                 return False, f"mie-ui processes on the test endpoint: {running}, expected only {first.pid}"
+            # The first window's raise must have taken a fresh X server time (> 0). Xvfb has no window manager,
+            # so this shows the code path ran on xcb, not what a desktop does with the request.
+            raise_time = None
+            for _ in range(50):
+                first_err.flush()
+                match = RAISE_TIME_RE.search(first_err_path.read_bytes().decode("utf-8", "replace"))
+                if match is not None:
+                    raise_time = int(match.group(1))
+                    break
+                time.sleep(0.1)
+            if raise_time is None or raise_time <= 0:
+                err = first_err_path.read_bytes().decode("utf-8", "replace")
+                return False, f"the first window's raise did not report a fresh X server time > 0: {err.strip()!r}"
+            if first.poll() is not None:
+                return False, f"the first window exited ({first.returncode}) after its raise"
             return True, (
                 f"installed {ui_bin} started twice on Xvfb {display}: the second exited 0 ({SECOND_LAUNCH_LINE!r}), "
-                f"one mie-ui process runs (pid {first.pid}); test endpoint in a private temporary folder"
+                f"one mie-ui process runs (pid {first.pid}), and its raise took a fresh X server time "
+                f"({raise_time}); test endpoint in a private temporary folder"
             )
         finally:
             if first is not None and first.poll() is None:
