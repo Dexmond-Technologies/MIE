@@ -1,0 +1,114 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Dexmond MIE (I-01) — On-demand, scale-to-zero AWS ECS Fargate task definition.
+  Zero always-on services or NAT gateways are created; invoke per scan via ecs:RunTask.
+  Cost when idle: $0/month (CloudWatch log retention capped at 14 days).
+
+Parameters:
+  EnvName:
+    Type: String
+    Default: prod
+    AllowedValues: [staging, prod]
+  ImageUri:
+    Type: String
+    Description: Immutable digest-pinned ECR or GHCR image URI for Dexmond MIE (e.g., <acct>.dkr.ecr.eu-north-1.amazonaws.com/dexmond-mie@sha256:...).
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30]
+
+Resources:
+  MieLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /dexmond/mie/${EnvName}
+      RetentionInDays: !Ref LogRetentionDays
+
+  MieExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  MieTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: mie-minimal-no-wildcard
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action:
+                  - iam:*
+                  - ec2:*
+                  - secretsmanager:*
+                Resource: '*'
+
+  MieCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub dexmond-mie-${EnvName}
+      ClusterSettings:
+        - Name: containerInsights
+          Value: disabled
+
+  MieTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub dexmond-mie-worker-${EnvName}
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt MieExecutionRole.Arn
+      TaskRoleArn: !GetAtt MieTaskRole.Arn
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      ContainerDefinitions:
+        - Name: mie
+          Image: !Ref ImageUri
+          Essential: true
+          ReadonlyRootFilesystem: true
+          User: '10001:10001'
+          Command: [version]
+          MountPoints:
+            - SourceVolume: tmp-run
+              ContainerPath: /tmp
+            - SourceVolume: scan-work
+              ContainerPath: /scan
+          LinuxParameters:
+            Capabilities:
+              Drop: [ALL]
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref MieLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: mie
+      Volumes:
+        - Name: tmp-run
+        - Name: scan-work
+
+Outputs:
+  ClusterArn:
+    Value: !GetAtt MieCluster.Arn
+  TaskDefinitionArn:
+    Value: !Ref MieTaskDefinition
+  LogGroupName:
+    Value: !Ref MieLogGroup
