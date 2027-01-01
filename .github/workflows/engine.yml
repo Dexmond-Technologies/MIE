@@ -390,6 +390,12 @@ jobs:
           [ -d pe-bases ] || python3 engine/tools/write_pe_bases.py pe-bases
           cp pe-bases/* fuzz-corpus-pe-seeded/
           ./build/fuzz_pe -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048 -print_final_stats=1 fuzz-corpus-pe-seeded
+      - name: Fuzz the ELF reader
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p fuzz-corpus-elf
+          ./build/fuzz_elf -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048 -print_final_stats=1 fuzz-corpus-elf
       - name: Fuzz the zip reader
         if: ${{ !cancelled() }}
         run: |

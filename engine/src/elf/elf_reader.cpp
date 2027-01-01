@@ -400,7 +400,7 @@ Image parse(std::span<const std::uint8_t> data) {
             sh.is_executable = (sh.flags & kShfExecInstr) != 0;
             sh.is_rwx = sh.is_writable && sh.is_executable;
 
-            if (sh.type == kShtNobits || sh.type == kShtNull || sh.size == 0) {
+            if (sh.type == kShtNobits || sh.size == 0) {
                 sh.data_in_bounds = true;
             } else {
                 sh.data_in_bounds = range_in_bounds(sh.offset, sh.size, data.size());
@@ -413,10 +413,14 @@ Image parse(std::span<const std::uint8_t> data) {
         }
 
         // Resolve section names from .shstrtab if valid and in bounds.
+        // Never accept SHT_NULL or SHT_NOBITS as a string table, and re-verify range bounds
+        // before forming a subspan (r-01 F-6).
         std::span<const std::uint8_t> shstrtab;
         if (img.shstrndx > 0 && img.shstrndx < img.sections.size()) {
             const SectionHeader& str_sec = img.sections[img.shstrndx];
-            if (str_sec.type != kShtNobits && str_sec.data_in_bounds && str_sec.size > 0) {
+            if (str_sec.type != kShtNobits && str_sec.type != kShtNull &&
+                str_sec.data_in_bounds && str_sec.size > 0 &&
+                range_in_bounds(str_sec.offset, str_sec.size, data.size())) {
                 shstrtab = data.subspan(static_cast<std::size_t>(str_sec.offset),
                                         static_cast<std::size_t>(str_sec.size));
             }

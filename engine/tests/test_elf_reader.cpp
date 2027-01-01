@@ -547,3 +547,114 @@ TEST_CASE("ELF64 and ELF32 PT_GNU_RELRO extraction", "[elf]") {
         REQUIRE(mie::elf::analyze(img).findings.empty());
     }
 }
+
+TEST_CASE("elf_reader rejects SHT_NULL out-of-bounds shstrtab without OOB read (r-01 F-6)", "[elf]") {
+    // 1. Exact r-01 F-6 reproducer: 64-byte ELF64 header + 2 section headers where section 1
+    //    has sh_type == SHT_NULL, sh_offset == 0xFFFFFFF0, sh_size == 16, and e_shstrndx == 1.
+    //    Previously line 403 marked kShtNull data_in_bounds=true without bounds check, and
+    //    line 419 formed data.subspan(0xFFFFFFF0, 16) -> OOB read / UB.
+    {
+        std::vector<std::uint8_t> buf(64 + 2 * 64, 0);
+        buf[0] = 0x7Fu;
+        buf[1] = 'E';
+        buf[2] = 'L';
+        buf[3] = 'F';
+        buf[4] = mie::elf::kClass64;
+        buf[5] = mie::elf::kDataLsb;
+        buf[6] = mie::elf::kVersionCurrent;
+        write_u16_le(buf, 16, mie::elf::kTypeDyn);
+        write_u16_le(buf, 18, mie::elf::kMachineX86_64);
+        write_u32_le(buf, 20, 1);
+        write_u64_le(buf, 40, 64);  // e_shoff
+        write_u16_le(buf, 52, 64);  // e_ehsize
+        write_u16_le(buf, 58, 64);  // e_shentsize
+        write_u16_le(buf, 60, 2);   // e_shnum
+        write_u16_le(buf, 62, 1);   // e_shstrndx = 1
+
+        // Section 1 at offset 64 + 64 = 128: sh_name=0, sh_type=SHT_NULL(0), sh_offset=0xFFFFFFF0, sh_size=16
+        const std::size_t sh1 = 64 + 64;
+        write_u32_le(buf, sh1 + 0, 0);              // sh_name
+        write_u32_le(buf, sh1 + 4, mie::elf::kShtNull);
+        write_u64_le(buf, sh1 + 24, 0xFFFFFFF0ull); // sh_offset (out of bounds)
+        write_u64_le(buf, sh1 + 32, 16ull);         // sh_size > 0
+
+        const mie::elf::Image img = mie::elf::parse(buf);
+        INFO(img.error);
+        REQUIRE(img.parsed);
+        REQUIRE(img.sections.size() == 2);
+        REQUIRE_FALSE(img.sections[1].data_in_bounds);
+        REQUIRE(img.has_out_of_bounds_sections);
+        REQUIRE(img.sections[1].name.empty());
+        const mie::elf::Analysis analysis = mie::elf::analyze(img);
+        REQUIRE(analysis.parsed);
+    }
+
+    // 2. ELF32 equivalent: SHT_NULL section 1 with out-of-bounds offset and size > 0 as e_shstrndx.
+    {
+        std::vector<std::uint8_t> buf(52 + 2 * 40, 0);
+        buf[0] = 0x7Fu;
+        buf[1] = 'E';
+        buf[2] = 'L';
+        buf[3] = 'F';
+        buf[4] = mie::elf::kClass32;
+        buf[5] = mie::elf::kDataLsb;
+        buf[6] = mie::elf::kVersionCurrent;
+        write_u16_le(buf, 16, mie::elf::kTypeExec);
+        write_u16_le(buf, 18, mie::elf::kMachine386);
+        write_u32_le(buf, 20, 1);
+        write_u32_le(buf, 32, 52);  // e_shoff
+        write_u16_le(buf, 40, 52);  // e_ehsize
+        write_u16_le(buf, 46, 40);  // e_shentsize
+        write_u16_le(buf, 48, 2);   // e_shnum
+        write_u16_le(buf, 50, 1);   // e_shstrndx = 1
+
+        const std::size_t sh1 = 52 + 40;
+        write_u32_le(buf, sh1 + 4, mie::elf::kShtNull);
+        write_u32_le(buf, sh1 + 16, 0xFFFF0000u);   // sh_offset (out of bounds)
+        write_u32_le(buf, sh1 + 20, 32u);           // sh_size > 0
+
+        const mie::elf::Image img = mie::elf::parse(buf);
+        INFO(img.error);
+        REQUIRE(img.parsed);
+        REQUIRE(img.sections.size() == 2);
+        REQUIRE_FALSE(img.sections[1].data_in_bounds);
+        REQUIRE(img.has_out_of_bounds_sections);
+        REQUIRE(img.sections[1].name.empty());
+    }
+
+    // 3. Even when an SHT_NULL section happens to have an in-bounds offset/size, it must never
+    //    be treated as a valid string table for section names.
+    {
+        std::vector<std::uint8_t> buf(64 + 2 * 64 + 16, 0);
+        buf[0] = 0x7Fu;
+        buf[1] = 'E';
+        buf[2] = 'L';
+        buf[3] = 'F';
+        buf[4] = mie::elf::kClass64;
+        buf[5] = mie::elf::kDataLsb;
+        buf[6] = mie::elf::kVersionCurrent;
+        write_u16_le(buf, 16, mie::elf::kTypeDyn);
+        write_u16_le(buf, 18, mie::elf::kMachineX86_64);
+        write_u32_le(buf, 20, 1);
+        write_u64_le(buf, 40, 64);
+        write_u16_le(buf, 52, 64);
+        write_u16_le(buf, 58, 64);
+        write_u16_le(buf, 60, 2);
+        write_u16_le(buf, 62, 1);
+
+        const std::size_t str_off = 64 + 2 * 64;
+        const char fake[] = ".UPX0";
+        for (std::size_t i = 0; i < sizeof(fake); ++i) buf[str_off + i] = static_cast<std::uint8_t>(fake[i]);
+
+        const std::size_t sh1 = 64 + 64;
+        write_u32_le(buf, sh1 + 0, 0);
+        write_u32_le(buf, sh1 + 4, mie::elf::kShtNull);
+        write_u64_le(buf, sh1 + 24, str_off);
+        write_u64_le(buf, sh1 + 32, 16ull);
+
+        const mie::elf::Image img = mie::elf::parse(buf);
+        REQUIRE(img.parsed);
+        REQUIRE(img.sections[1].name.empty());
+        REQUIRE_FALSE(img.has_packer_section);
+    }
+}

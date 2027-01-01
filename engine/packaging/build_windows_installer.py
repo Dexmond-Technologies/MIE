@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 PACKAGING_DIR = Path(__file__).resolve().parent
 WORDING_FILE = PACKAGING_DIR / "wording.json"
@@ -65,14 +66,29 @@ def find_iscc(explicit: str | None) -> Path:
     raise RuntimeError("ISCC.exe not found in PATH or standard Inno Setup 6 directories")
 
 
-def sign_binary_if_configured(target: Path, cert: str, timestamp_url: str, log_lines: list[str]) -> None:
+def find_signtool() -> str:
     signtool = shutil.which("signtool.exe")
-    if not signtool:
-        kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits" / "10" / "bin"
-        found = sorted(kits.glob("*/x64/signtool.exe"))
-        if not found:
-            raise RuntimeError("signtool.exe not found in PATH or Windows Kits")
-        signtool = str(found[-1])
+    if signtool:
+        return signtool
+    kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits" / "10" / "bin"
+    found = sorted(kits.glob("*/x64/signtool.exe"))
+    if not found:
+        raise RuntimeError("signtool.exe not found in PATH or Windows Kits")
+    return str(found[-1])
+
+
+def _validate_tsa_and_cert(cert: str, timestamp_url: str) -> None:
+    parsed = urlsplit(timestamp_url)
+    if not timestamp_url.lower().startswith("https://") or not parsed.netloc:
+        raise ValueError(f"Refusing non-HTTPS RFC 3161 timestamp server URL: {timestamp_url}")
+    for label, value in (("timestamp URL", timestamp_url), ("certificate path", cert)):
+        if any(ch in value for ch in ('"', '$', '\r', '\n', '\x00')):
+            raise ValueError(f"Refusing unsafe characters in {label}")
+
+
+def sign_binary_if_configured(target: Path, cert: str, timestamp_url: str, log_lines: list[str]) -> None:
+    _validate_tsa_and_cert(cert, timestamp_url)
+    signtool = find_signtool()
 
     cmd = [
         signtool,
@@ -91,6 +107,12 @@ def sign_binary_if_configured(target: Path, cert: str, timestamp_url: str, log_l
     print(msg, flush=True)
     log_lines.append(msg)
     subprocess.run(cmd, check=True)
+
+    verify_cmd = [signtool, "verify", "/pa", "/all", str(target)]
+    vmsg = f"Verifying Authenticode signature of {target.name}"
+    print(vmsg, flush=True)
+    log_lines.append(vmsg)
+    subprocess.run(verify_cmd, check=True)
 
 
 def render_wording_iss(
@@ -211,7 +233,16 @@ def main() -> int:
     print(iscc_info, flush=True)
     log_lines.append(iscc_info)
 
-    cmd = [str(iscc), f"/I{work_dir}", str(ISS_SCRIPT)]
+    cmd = [str(iscc), f"/I{work_dir}"]
+    if signed:
+        _validate_tsa_and_cert(cert, ts_url)
+        signtool = find_signtool()
+        signtool_spec = (
+            f'dexmond=$q{signtool}$q sign /fd SHA256 /td SHA256 '
+            f'/tr $q{ts_url}$q /f $q{cert}$q $f'
+        )
+        cmd.append(f"/S{signtool_spec}")
+    cmd.append(str(ISS_SCRIPT))
     print("Running:", " ".join(cmd), flush=True)
     proc = subprocess.run(cmd, capture_output=True, text=True)
     sys.stdout.write(proc.stdout)
