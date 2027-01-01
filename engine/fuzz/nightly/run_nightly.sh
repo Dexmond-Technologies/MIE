@@ -19,10 +19,12 @@
 # INCOMPLETE with the number of variants it compared.
 #
 # It needs: git, cmake, ninja or make, clang with libFuzzer (compiler-rt), a C++ compiler for the
-# normal build, curl, zip, unzip, tar, pkg-config, python3 with the venv module. It needs no root
-# and opens no network listener. The only things it installs are Python packages into its own
-# virtual environment under the work folder (pefile 2024.8.26 and yara-python 4.5.1; the archive
-# test needs yara-python because it builds the reference's own engine).
+# normal build, curl, zip, unzip, tar, pkg-config, python3 with the venv module and its headers, jq,
+# patch, and the OpenSSL headers. It needs no root and opens no network listener. The only things it
+# installs are into its own work folder: Python packages in its virtual environment (pefile
+# 2024.8.26), and the parity reference's YARA binding (yara-python 4.5.4 built against libyara 4.6.0
+# by engine/tools/install_yara_reference.sh; the archive test needs it because it builds the
+# reference's own engine).
 # Network use: git fetch from GitHub (the repository and vcpkg), vcpkg's source downloads, and,
 # the first time, the Python package index for that virtual environment.
 #
@@ -213,8 +215,9 @@ done
 # ---- part 2: parity of the executable reader and its analysis with the Python reference ----
 # Needs a Python with pefile 2024.8.26 (the reference's parser library). It is kept in a
 # virtual environment under the work folder, created once; creating it needs network access
-# to the Python package index. yara-python 4.5.1 is installed too when it can be (the two
-# tests below do not use it; a failure to install it is written to the log and is not fatal).
+# to the Python package index. The reference's YARA binding (yara-python 4.5.4 against libyara
+# 4.6.0, engine/tools/install_yara_reference.sh) is built too when it can be (the two tests below
+# do not use it; a failure to build it is written to the log and is not fatal).
 # The reference side must be Python 3.12.16 (reviewer's ruling; the archive readers copy CPython
 # 3.12.16's zipfile and tarfile, and other 3.x versions answer differently on some damaged
 # archives). MIE_PARITY_PYTHON names that interpreter (e.g. from `uv python find 3.12.16`);
@@ -242,8 +245,9 @@ if [ -n "$PARITY_TESTS" ]; then
         fi
         "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check "pefile==2024.8.26" || exit 1
         rm -f "$RUN_DIR/no-yara"
-        "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check "yara-python==4.5.1" || {
-            echo "yara-python 4.5.1 could not be installed for this Python: the archive test cannot run"
+        bash "$SRC/engine/tools/install_yara_reference.sh" "$VENV/bin/python" "$WORK/yara-reference" \
+                "4c682170f3d5cb3a73aa1bd0dc9ab1c0957437b937b7a83ff6d7ffd366415b9c" || {
+            echo "the reference's YARA binding (yara-python 4.5.4 against libyara 4.6.0) could not be built: the archive test cannot run"
             : >"$RUN_DIR/no-yara"; }
         "$VENV/bin/python" --version
         "$VENV/bin/python" -m pip list --disable-pip-version-check 2>/dev/null | grep -i -E '^(pefile|yara-python) '
@@ -272,7 +276,7 @@ if [ -n "$PARITY_TESTS" ]; then
                 *) probe=""; keep="" ;;
             esac
             if [ "$test" = "archive_parity" ] && [ -e "$RUN_DIR/no-yara" ]; then
-                echo "yara-python 4.5.1 is not installed: the archive test needs it" >"$RUN_DIR/$test.log"
+                echo "the reference's YARA binding is not installed: the archive test needs it" >"$RUN_DIR/$test.log"
                 echo 2 >"$RUN_DIR/$test.exit"
                 continue
             fi

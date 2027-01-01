@@ -20,8 +20,8 @@ class Mie < Formula
   depends_on "zlib"
 
   resource "yara" do
-    url "https://github.com/VirusTotal/yara/archive/refs/tags/v4.5.1.tar.gz"
-    sha256 "011b95f903d8fc22de50aa1e3c1bf4ed598dbde6f9ea45176945cec5520452dc"
+    url "https://github.com/VirusTotal/yara/archive/refs/tags/v4.6.0.tar.gz"
+    sha256 "61ab80084e3f83e1b73a95057058e2ae1db5f87f291e32654e191d410297f0e5"
   end
 
   def install

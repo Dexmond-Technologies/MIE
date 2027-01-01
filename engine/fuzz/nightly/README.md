@@ -35,8 +35,10 @@ The reference side must run on Python 3.12.16 (the archive readers copy CPython 
 `MIE_PARITY_PYTHON` to a 3.12.16 interpreter (for example `uv python install 3.12.16` and
 `MIE_PARITY_PYTHON=$(uv python find 3.12.16)`). With any other version the parity part is recorded
 FAILED with the version and not run. Its virtual environment is `venv-3.12.16/` under the work
-folder, with `pefile==2024.8.26` and `yara-python==4.5.1` (the archive test builds the reference's
-own engine); creating it the first time needs the Python package index. The interpreter's version
+folder, with `pefile==2024.8.26` and the reference's YARA binding, yara-python 4.5.4 built against
+libyara 4.6.0 by `engine/tools/install_yara_reference.sh` (the archive test builds the reference's
+own engine; the build needs jq, patch, cmake and the OpenSSL and Python headers); creating it the
+first time needs the Python package index and GitHub. The interpreter's version
 is printed into `parity-build.log`.
 
 Every input that differs, in each of the three parity tests, is listed with its SHA-256 in

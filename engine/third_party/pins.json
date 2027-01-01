@@ -35,11 +35,11 @@
       "port_dir": "engine/vcpkg-ports/yara",
       "shipped": true,
       "touches_hostile_bytes": true,
-      "used_for": "rule matching over file bytes; pinned to the reference's version 4.5.1 (reviewer's condition M-5)",
-      "expected_version": "4.5.1",
-      "expected_commit": "0e5b6bb9660cba500eb58dbccb027757c82cc4cf",
-      "source_archive": "https://github.com/VirusTotal/yara/archive/v4.5.1.tar.gz",
-      "source_archive_sha512": "8bf1df7089f9bc5a448dbae0999e04f4ecdec06b4478e2cb5f42a2a3201b99fce68379e3f8f7c67a9db201205366250d7befe5c38451cced807ed692d436422c"
+      "used_for": "rule matching over file bytes; YARA 4.6.0 (fixes CVE-2026-142639, owner 2026-12-14); the Python reference uses the same YARA 4.6.0 library, built from this source and patch (reviewer's condition M-5, restated 2026-12-14)",
+      "expected_version": "4.6.0",
+      "expected_commit": "6d47342e825e59f5d8f20874d0778332bcec83a6",
+      "source_archive": "https://github.com/VirusTotal/yara/archive/v4.6.0.tar.gz",
+      "source_archive_sha512": "ce8abb01d76d88e413fbbca5e977fb75250bffb26410724e76ddd874fba73bb888efd2898531bd6abf8dc963eb37a314e90c32bbc7a1bb2b1fc1bb4fa92b4773"
     },
     "zlib": {
       "repository": "https://github.com/madler/zlib",
@@ -69,21 +69,14 @@
       "expected_commit": "d3e650e63c110e830fd5391e7f8b45df0b91d3da"
     }
   },
+  "yara_python_reference": {
+    "note": "Test only, never shipped. The parity reference's binding to YARA (reviewer's condition M-5, restated 2026-12-14): no yara-python 4.6.0 exists, so engine/tools/install_yara_reference.sh builds this sdist against a shared libyara made by engine/tools/build_libyara.sh from libraries.yara's archive and the port's patch and recipe, after replacing the sdist's bundled YARA headers with that archive's. The binding then reports YARA_VERSION (and __version__) from the 4.6.0 headers.",
+    "version": "4.5.4",
+    "sdist": "https://files.pythonhosted.org/packages/51/38/347d1fcde4edabd338d5872ca5759ccfb95ff1cf5207dafded981fd08c4f/yara_python-4.5.4.tar.gz",
+    "sdist_sha256": "4c682170f3d5cb3a73aa1bd0dc9ab1c0957437b937b7a83ff6d7ffd366415b9c",
+    "setuptools": "84.2.1"
+  },
   "accepted_vulnerabilities": [
-    {
-      "id": "CVE-2026-88341",
-      "library": "yara",
-      "version": "4.5.1",
-      "accepted_by": "r-01 (reviewer), board B-3616",
-      "date": "2026-11-23",
-      "reason": "Not reachable: the flaw is in loading compiled-rules files, which the engine never does. The engine's calls into YARA are: yr_initialize, yr_compiler_create, yr_compiler_set_callback, yr_compiler_set_include_callback, yr_compiler_add_string, yr_compiler_get_rules, yr_compiler_destroy, yr_rule_metas_foreach, yr_rules_scan_mem, yr_rules_destroy.",
-      "conditions": [
-        "the guard against yr_rules_load, yr_rules_load_stream, yr_rules_save and yr_rules_save_stream stays for good",
-        "this record only: any other advisory fails the check",
-        "rules enter only as the shipped source files; a rule 'include' is not followed; the shipped rule folder is not writable by an ordinary user after install (shown in the install test)",
-        "re-check at each release candidate; a move to a fixed YARA release that still passes rules parity is a numbered difference"
-      ]
-    },
     {
       "id": "CVE-2026-85091",
       "library": "zlib",
@@ -110,7 +103,7 @@
         "yr_rules_save",
         "yr_rules_save_stream"
       ],
-      "status": "ACCEPTED AS NOT REACHABLE by r-01, board B-3616, 2026-11-23; the guard stays for good."
+      "status": "Accepted as not reachable for YARA 4.5.1 (r-01, board B-3616, 2026-11-23); not listed by OSV at YARA 4.6.0 (6d47342e), 2026-12-14, so no longer accepted; the guard stays for good."
     },
     {
       "id": "CVE-2026-85091",
@@ -146,6 +139,23 @@
         "compressBound"
       ],
       "status": "ACCEPTED AS NOT REACHABLE by r-01, board B-3627, 2026-11-23; the guard stays for good."
+    },
+    {
+      "id": "CVE-2026-142639",
+      "library": "yara",
+      "what": "Stack exhaustion in YARA's textual rule compilation through unbounded recursion of the rule's syntax tree (the OSV title, read by vuln_check in CI on 2026-12-10; the advisory's text beyond its title was not read).",
+      "why_guarded": "Rule text may reach the compiler only through the one call site in src/rules/rules_yara.cpp, which compiles only the pinned rule files of the release; no other compile entry point is used.",
+      "forbidden_symbols": [
+        "yr_compiler_add_file",
+        "yr_compiler_add_fd",
+        "yr_compiler_add_bytes"
+      ],
+      "allowed_only_in": {
+        "yr_compiler_add_string": [
+          "src/rules/rules_yara.cpp"
+        ]
+      },
+      "status": "Was ACCEPTED AS NOT REACHABLE by r-01 (board B-6420, 2026-12-10) for YARA 4.5.1; FIXED by the move to YARA 4.6.0 (owner 2026-12-14), so no longer accepted; the guard stays for good (r-01, 2026-12-14)."
     }
   ]
 }

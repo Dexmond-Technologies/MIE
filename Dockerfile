@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage build for Dexmond MIE v1.1 (C++20 local malware inspection engine)
-# Builder compiles pinned YARA 4.5.1 + mie / mie-service / mie-worker with
+# Builder compiles pinned YARA 4.6.0 + mie / mie-service / mie-worker with
 # SHA-256 pinned stage-1 rules and scoring data. Runtime contains only the
 # stripped shipped binaries, pinned data/, legal notices, and minimal shared libs.
 
 FROM ubuntu:24.04 AS builder
 
-ARG YARA_VERSION=4.5.1
-ARG YARA_SHA512=8bf1df7089f9bc5a448dbae0999e04f4ecdec06b4478e2cb5f42a2a3201b99fce68379e3f8f7c67a9db201205366250d7befe5c38451cced807ed692d436422c
+ARG YARA_VERSION=4.6.0
+ARG YARA_SHA512=ce8abb01d76d88e413fbbca5e977fb75250bffb26410724e76ddd874fba73bb888efd2898531bd6abf8dc963eb37a314e90c32bbc7a1bb2b1fc1bb4fa92b4773
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -36,7 +36,7 @@ COPY trust /src/trust
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES /src/
 COPY packaging/docker/stage-docker.py /src/packaging/docker/stage-docker.py
 
-# Build pinned YARA 4.5.1 static library using the repository's overlay port
+# Build pinned YARA 4.6.0 static library using the repository's overlay port
 # (SHA-512 verified; Disable-module-elf.patch applied) and export unofficial-libyara.
 RUN set -eu; \
     mkdir -p /tmp/yara-build; \
