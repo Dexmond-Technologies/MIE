@@ -18,10 +18,10 @@ esac
 
 # One-shot container CLI mode: start an isolated per-invocation mie-service,
 # execute `mie "$@"`, shut down the service cleanly, and propagate mie's exit code.
-RUN_DIR="/tmp/mie-run-$$"
+RUN_DIR="$(mktemp -d /tmp/mie-run.XXXXXX)"
 ENDPOINT="${RUN_DIR}/mie.sock"
 QUARANTINE_DIR="${RUN_DIR}/quarantine"
-mkdir -p "${RUN_DIR}" "${QUARANTINE_DIR}"
+mkdir -p "${QUARANTINE_DIR}"
 chmod 700 "${RUN_DIR}" "${QUARANTINE_DIR}"
 
 "${MIE_SERVICE}" --endpoint "${ENDPOINT}" --data "${MIE_DIR}/data" --quarantine "${QUARANTINE_DIR}" >"${RUN_DIR}/service.log" 2>&1 &
