@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 PACKAGING_DIR = Path(__file__).resolve().parent
 WORDING_FILE = PACKAGING_DIR / "wording.json"
@@ -76,9 +77,17 @@ def find_signtool() -> str:
     return str(found[-1])
 
 
-def sign_binary_if_configured(target: Path, cert: str, timestamp_url: str, log_lines: list[str]) -> None:
-    if not timestamp_url.lower().startswith("https://"):
+def _validate_tsa_and_cert(cert: str, timestamp_url: str) -> None:
+    parsed = urlsplit(timestamp_url)
+    if not timestamp_url.lower().startswith("https://") or not parsed.netloc:
         raise ValueError(f"Refusing non-HTTPS RFC 3161 timestamp server URL: {timestamp_url}")
+    for label, value in (("timestamp URL", timestamp_url), ("certificate path", cert)):
+        if any(ch in value for ch in ('"', '$', '\r', '\n', '\x00')):
+            raise ValueError(f"Refusing unsafe characters in {label}")
+
+
+def sign_binary_if_configured(target: Path, cert: str, timestamp_url: str, log_lines: list[str]) -> None:
+    _validate_tsa_and_cert(cert, timestamp_url)
     signtool = find_signtool()
 
     cmd = [
@@ -226,12 +235,11 @@ def main() -> int:
 
     cmd = [str(iscc), f"/I{work_dir}"]
     if signed:
-        if not ts_url.lower().startswith("https://"):
-            raise ValueError(f"Refusing non-HTTPS RFC 3161 timestamp server URL: {ts_url}")
+        _validate_tsa_and_cert(cert, ts_url)
         signtool = find_signtool()
         signtool_spec = (
-            f'dexmond="{signtool}" sign /fd SHA256 /td SHA256 '
-            f'/tr "{ts_url}" /f "{cert}" $f'
+            f'dexmond=$q{signtool}$q sign /fd SHA256 /td SHA256 '
+            f'/tr $q{ts_url}$q /f $q{cert}$q $f'
         )
         cmd.append(f"/S{signtool_spec}")
     cmd.append(str(ISS_SCRIPT))

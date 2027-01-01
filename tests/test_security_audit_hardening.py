@@ -12,6 +12,7 @@
 '''
 import io
 import os
+import re
 import stat
 import struct
 import tarfile
@@ -188,10 +189,19 @@ def test_mie08_09_ci_docker_entrypoint_and_windows_installer_hardening():
     wf = (REPO_ROOT / '.github' / 'workflows' / 'docker-ghcr.yml').read_text(encoding='utf-8')
     assert 'environment: release-ghcr' in wf
     assert 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' in wf
-    assert 'docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8' in wf
+    assert 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069' in wf
+    assert 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550' in wf
+    assert 'docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302' in wf
+    assert 'docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc' in wf
     assert 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8' in wf
     assert 'provenance: mode=max' in wf
-    assert '@v4' not in wf and '@v3' not in wf and '@v5' not in wf and '@v6' not in wf
+    for wf_path in sorted((REPO_ROOT / '.github' / 'workflows').glob('*.yml')):
+        for lineno, line in enumerate(wf_path.read_text(encoding='utf-8').splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith('- uses:') or stripped.startswith('uses:'):
+                assert re.search(r'uses:\s+[^@\s]+@[0-9a-f]{40}(\s|$|#)', stripped), (
+                    f'{wf_path.name}:{lineno} is not pinned to a 40-char commit SHA: {stripped}'
+                )
 
     ep = (REPO_ROOT / 'packaging' / 'docker' / 'mie-entrypoint.sh').read_text(encoding='utf-8')
     assert 'mktemp -d /tmp/mie-run.XXXXXX' in ep
