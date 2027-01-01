@@ -73,6 +73,22 @@ def test_mie01_zip_streaming_and_spoofed_size_cap(tmp_path, monkeypatch):
     assert not os.path.exists(ex_out)
     assert any('budget exhausted' in r for r in reasons_ex)
 
+    # 4. Duplicate member where second copy fails CRC must not unlink first valid member
+    dup_zip = tmp_path / 'dup_last_fails.zip'
+    with zipfile.ZipFile(dup_zip, 'w') as zf:
+        zf.writestr('a.txt', b'good-first-member')
+        zf.writestr('a.txt', b'bad-second-member')
+    raw = bytearray(dup_zip.read_bytes())
+    raw[raw.index(b'bad-second-member')] ^= 0xFF
+    dup_zip.write_bytes(raw)
+    dup_out = tmp_path / 'dup_out'
+    dup_out.mkdir()
+    dup_extracted, dup_cov = core.Engine._extract_safely(str(dup_zip), str(dup_out))
+    assert len(dup_extracted) == 1
+    assert Path(dup_extracted[0][1]).read_bytes() == b'good-first-member'
+    assert any('BadZipFile' in r for r in dup_cov['reasons']), dup_cov['reasons']
+    assert not list(dup_out.glob('.mie_part_*'))
+
 
 def test_mie02_tar_entry_loop_cap_blocks_many_dir_headers(tmp_path, monkeypatch):
     monkeypatch.setattr(core, 'MAX_ARCHIVE_ENTRIES', 20)

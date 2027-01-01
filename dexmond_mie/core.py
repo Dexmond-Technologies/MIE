@@ -666,18 +666,24 @@ class Engine:
     @staticmethod
     def _stream_member(src, out_path: str, budget: Dict[str, int],
                        reasons: list, member_name: str):
-        '''Streams one archive member in bounded chunks, deducting actual
+        '''Streams one archive member in bounded chunks into a sibling temp file,
+        atomically replacing out_path only on success. Deducts actual
         decompressed bytes from budget so spoofed central-directory sizes
-        cannot bypass MAX_ARCHIVE_MEMBER_BYTES or MAX_ARCHIVE_TOTAL_BYTES.
+        cannot bypass MAX_ARCHIVE_MEMBER_BYTES or MAX_ARCHIVE_TOTAL_BYTES, and
+        a failing duplicate member never deletes an earlier valid extraction.
         Returns ('ok', written), ('oversize', written), or ('exhausted', written).'''
         if budget['members'] <= 0 or budget['bytes'] <= 0:
             reasons.append('member/byte budget exhausted')
             return 'exhausted', 0
         budget['members'] -= 1
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        parent = os.path.dirname(out_path) or '.'
+        os.makedirs(parent, exist_ok=True)
         written = 0
+        tmp_path = None
+        abort_status = None
         try:
-            with open(out_path, 'wb') as dst:
+            fd, tmp_path = tempfile.mkstemp(prefix='.mie_part_', dir=parent)
+            with os.fdopen(fd, 'wb') as dst:
                 while True:
                     chunk = src.read(ARCHIVE_READ_CHUNK_BYTES)
                     if not chunk:
@@ -685,29 +691,28 @@ class Engine:
                     chunk_len = len(chunk)
                     if written + chunk_len > MAX_ARCHIVE_MEMBER_BYTES:
                         reasons.append(f'member over size limit: {member_name}')
-                        dst.close()
-                        try:
-                            os.unlink(out_path)
-                        except OSError:
-                            pass
-                        return 'oversize', written
+                        abort_status = 'oversize'
+                        break
                     if chunk_len > budget['bytes']:
                         budget['bytes'] = 0
                         reasons.append('member/byte budget exhausted')
-                        dst.close()
-                        try:
-                            os.unlink(out_path)
-                        except OSError:
-                            pass
-                        return 'exhausted', written
+                        abort_status = 'exhausted'
+                        break
                     budget['bytes'] -= chunk_len
                     written += chunk_len
                     dst.write(chunk)
+            if abort_status is not None:
+                os.unlink(tmp_path)
+                tmp_path = None
+                return abort_status, written
+            os.replace(tmp_path, out_path)
+            tmp_path = None
         except Exception:
-            try:
-                os.unlink(out_path)
-            except OSError:
-                pass
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
             raise
         return 'ok', written
 
