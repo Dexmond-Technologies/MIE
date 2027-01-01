@@ -12,7 +12,7 @@
   ],
   "features": {
     "rules": {
-      "description": "The rules engine: YARA 4.5.1 from engine/vcpkg-ports (overlay port).",
+      "description": "The rules engine: YARA 4.6.0 from engine/vcpkg-ports (overlay port).",
       "dependencies": [
         "yara"
       ]

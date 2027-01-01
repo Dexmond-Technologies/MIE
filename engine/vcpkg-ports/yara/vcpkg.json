@@ -1,7 +1,7 @@
 {
   "name": "yara",
-  "version": "4.5.1",
-  "description": "YARA pinned to 4.5.1, the version inside yara-python 4.5.1 that the Python reference uses (reviewer's condition M-5). Recipe copied from vcpkg at 9eec002 and changed only in version and source hash.",
+  "version": "4.6.0",
+  "description": "YARA pinned to 4.6.0, the release that fixes CVE-2026-142639; the Python reference uses the same YARA 4.6.0 library, built from the same source and patch (reviewer's condition M-5, restated 2026-12-14). Recipe copied from vcpkg at 9eec002 and changed only in version and source hash.",
   "homepage": "https://github.com/VirusTotal/yara",
   "license": "BSD-3-Clause AND MIT",
   "supports": "!uwp",

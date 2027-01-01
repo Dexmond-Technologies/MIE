@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(MIE_BUILD_TESTS "Build the unit tests and register the CI tests" ON)
 option(MIE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(MIE_FUZZ_ONLY "Build only the fuzz targets (Clang, libFuzzer)" OFF)
-option(MIE_WITH_RULES "Build the rules engine (YARA 4.5.1 from engine/vcpkg-ports, manifest feature 'rules')" OFF)
+option(MIE_WITH_RULES "Build the rules engine (YARA 4.6.0 from engine/vcpkg-ports, manifest feature 'rules')" OFF)
 option(WITH_UI "Build the Qt 6 desktop window and tray (mie-ui)" OFF)
 set(MIE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH "Repository root (holds the Python reference)")
 
